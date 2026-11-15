@@ -219,6 +219,17 @@ function backupOnClose() {
     const userData = app.getPath('userData');
     const dataFile = path.join(userData, 'rara-pos-data.json');
     if (!fs.existsSync(dataFile)) return;
+    // v1.1.9 (2026-11-15 incident): NEVER back up an empty or corrupt
+    // data file. An empty close-backup becomes the "newest" backup, so
+    // the next restore brings back nothing — and pruning to the last 7
+    // then pushes a good backup out. Parse first and skip the backup
+    // when the file has 0 products AND 0 logins, or does not parse.
+    let parsed = null;
+    try { parsed = JSON.parse(fs.readFileSync(dataFile, 'utf8')); } catch (e) { return; }
+    if (!parsed || typeof parsed !== 'object') return;
+    const products = Array.isArray(parsed.products) ? parsed.products.length : 0;
+    const logins = Array.isArray(parsed.appUsers) ? parsed.appUsers.length : 0;
+    if (products === 0 && logins === 0) return;
     const backupDir = path.join(userData, 'backups');
     fs.mkdirSync(backupDir, { recursive: true });
     const now = new Date();

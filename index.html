@@ -17,6 +17,16 @@
 <!-- Login overlay: shown when no user is logged in -->
 <div id="login-screen" class="login-screen">
   <div class="login-card">
+    <!-- Login-screen ⋮ menu (v1.1.9): theme toggle + one-click restore
+         from backup, available BEFORE any login (the data-loss case has
+         no logins at all). -->
+    <div class="login-menu">
+      <button id="login-menu-btn" class="btn btn-ghost login-menu-btn" type="button" aria-label="Menu" title="Menu">⋮</button>
+      <div id="login-menu" class="login-menu-list" hidden>
+        <button id="login-theme-toggle" class="btn btn-ghost login-menu-item" type="button">Light Mode</button>
+        <button id="login-restore-btn" class="btn btn-ghost login-menu-item" type="button">Backup se Data Wapas Layein</button>
+      </div>
+    </div>
     <div class="login-logo">
       <img id="login-logo-img" src="assets/rara-logo-dark.png" alt="RARA" onerror="this.style.display='none'">
       <div class="login-brand">RARA</div>

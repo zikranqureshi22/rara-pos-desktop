@@ -188,6 +188,7 @@ body[data-theme="dark"] .warning-banner { background: #4a3800; color: #ffe082; b
   background: var(--bg); padding: 16px; overflow-y: auto;
 }
 .login-card {
+  position: relative;
   width: min(430px, 100%); background: var(--panel); border: 1px solid var(--border);
   border-radius: 14px; padding: 28px 24px; box-shadow: 0 8px 32px var(--shadow); text-align: center;
 }
@@ -199,6 +200,12 @@ body[data-theme="dark"] .warning-banner { background: #4a3800; color: #ffe082; b
 .login-user-btn { text-align: left; }
 .login-user-btn.selected { border-color: var(--accent); outline: 2px solid var(--accent); }
 .pin-input { font-size: 22px; letter-spacing: 8px; text-align: center; }
+
+/* ---------- Login-screen ⋮ menu (v1.1.9) ---------- */
+.login-menu { position: absolute; top: 10px; right: 10px; z-index: 5; }
+.login-menu-btn { font-size: 22px; line-height: 1; padding: 2px 10px; }
+.login-menu-list { position: absolute; top: 42px; right: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow); min-width: 230px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.login-menu-item { text-align: left; }
 
 /* ---------- Confirm dialog ---------- */
 .confirm-overlay {

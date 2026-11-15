@@ -207,6 +207,21 @@ const App = {
     this.applyTheme();
     const toggle = document.getElementById('theme-toggle');
     if (toggle) toggle.addEventListener('click', () => this.toggleTheme());
+    // Login-screen ⋮ menu (v1.1.9): theme toggle + one-click restore from
+    // backup, available BEFORE any login (the data-loss case has no
+    // logins at all). The menu lives on the login screen, top-right.
+    const loginMenuBtn = document.getElementById('login-menu-btn');
+    const loginMenu = document.getElementById('login-menu');
+    if (loginMenuBtn && loginMenu) {
+      loginMenuBtn.addEventListener('click', (e) => { e.stopPropagation(); loginMenu.hidden = !loginMenu.hidden; });
+      document.addEventListener('click', (e) => {
+        if (!loginMenu.hidden && !loginMenu.contains(e.target) && e.target !== loginMenuBtn) loginMenu.hidden = true;
+      });
+    }
+    const loginThemeBtn = document.getElementById('login-theme-toggle');
+    if (loginThemeBtn) loginThemeBtn.addEventListener('click', () => { if (loginMenu) loginMenu.hidden = true; this.toggleTheme(); });
+    const loginRestoreBtn = document.getElementById('login-restore-btn');
+    if (loginRestoreBtn) loginRestoreBtn.addEventListener('click', () => { if (loginMenu) loginMenu.hidden = true; this.restoreFromLogin(); });
     const logoutBtn = document.getElementById('logout-btn');
     if (logoutBtn) logoutBtn.addEventListener('click', () => this.logout());
     const branchSel = document.getElementById('branch-select');
@@ -232,9 +247,11 @@ const App = {
     ['pointerdown', 'keydown', 'wheel', 'input', 'touchstart'].forEach((evt) => {
       window.addEventListener(evt, () => this.resetIdleTimer(), { passive: true });
     });
-    // Tell the user if the data file was recovered from the .bak copy.
+    // Tell the user if the data file was recovered from a backup. The
+    // loadError names the source (.bak copy or backup file), so show it
+    // as-is on recovery instead of a generic message.
     if (DB.loadError) {
-      setTimeout(() => this.notify(DB.recoveredFromBackup ? 'Data backup copy se wapas laya gaya hai — sab kuch mehfooz hai' : 'Masla: ' + DB.loadError, DB.recoveredFromBackup ? 'warning' : 'error'), 400);
+      setTimeout(() => this.notify(DB.recoveredFromBackup ? (DB.loadError || 'Data backup se wapas laya gaya hai — sab kuch mehfooz hai') : 'Masla: ' + DB.loadError, DB.recoveredFromBackup ? 'warning' : 'error'), 400);
     }
     // Self auto-update: listen for main-process update events (progress,
     // ready-to-install, errors) and show them as Roman Urdu notices.
@@ -249,6 +266,8 @@ const App = {
     document.body.setAttribute('data-theme', this.theme);
     const toggle = document.getElementById('theme-toggle');
     if (toggle) toggle.textContent = this.theme === 'dark' ? 'Light Mode' : 'Dark Mode';
+    const loginToggle = document.getElementById('login-theme-toggle');
+    if (loginToggle) loginToggle.textContent = this.theme === 'dark' ? 'Light Mode' : 'Dark Mode';
     const darkLogo = 'assets/rara-logo-dark.png';
     const lightLogo = 'assets/rara-logo-light.jpg';
     const headerImg = document.getElementById('header-logo-img');
@@ -618,6 +637,24 @@ const App = {
     showLockMsg();
     // After a session lock, the PIN field is focused straight away.
     if (this._selectedLoginUser) { try { pinInput.focus(); } catch (e) { /* ignore */ } }
+  },
+
+  // v1.1.9: one-click restore from the login screen — no login needed,
+  // for the case where the data is gone and there are no logins at all.
+  // Restores the newest GOOD backup (never the newest empty one) and
+  // re-renders the login screen so the logins come back.
+  restoreFromLogin() {
+    let res = { ok: false, message: 'Restore available nahi hai' };
+    try { res = DB.restoreLatestBackup ? DB.restoreLatestBackup() : res; } catch (e) { res = { ok: false, message: e && e.message ? e.message : 'Restore nahi ho saka' }; }
+    if (res.ok) {
+      this.state = DB.state;
+      this._selectedLoginUser = null;
+      this._lockedUser = null;
+      this.notify('Backup se data wapas aa gaya — Products ' + res.products + ', Sales ' + res.sales + ', Logins ' + res.logins, 'success');
+      this.renderLogin();
+    } else {
+      this.notify('Masla: ' + (res.message || 'Restore nahi ho saka'), 'error');
+    }
   },
 
   ownerSetupForm() {

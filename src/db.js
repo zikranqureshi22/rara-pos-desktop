@@ -33,13 +33,20 @@
 //                        branch+date indexed report query
 //   DB.backup()          verified timestamped backup, keeps last 7
 //   DB.backupInfo()      { lastBackup, count, files[] }
-//   DB.restoreLatestBackup()
+//   DB.newestGoodBackup()  newest backup that actually holds data
+//                        (products, else logins) — never the newest
+//                        empty one (v1.1.9, 2026-11-15 incident)
+//   DB.restoreLatestBackup()  restores the newest GOOD backup, with
+//                        { ok, at, name, products, sales, logins }
 //   DB.costOf(product, user)  purchase price only for Owner, else 0
 //   DB.sanitizeState(user)    role-filtered copy — no cost/supplier/
 //                        purchase/login data for roles that may not see it
 //   DB.requireRole(user, roles, action)  data-layer role check
 //   DB.load() now recovers from <data>.bak when the main file is corrupt,
-//   and DB.save() keeps that .bak copy of the last good save.
+//   and DB.save() keeps that .bak copy of the last good save. v1.1.9:
+//   load() also auto-recovers from the newest GOOD backup when the data
+//   file is corrupt (and .bak fails) or parses but is empty, and never
+//   trusts the newest backup blindly.
 //
 // State shape:
 //   products, branches, sales, purchases, customers, suppliers, expenses,
@@ -273,16 +280,92 @@ const DB = {
 
   /* ---------- load / save (atomic + .bak recovery) ---------- */
   load() {
-    this.recoveredFromBackup = false;
-    this.loadError = null;
+    // v1.1.9: the recovery flags are STICKY on purpose — load() runs
+    // once per renderer module at startup (ui.js, pos.js, products.js,
+    // stock.js, transfer-bill.js all call it on the same DB object),
+    // so a later clean re-read of the just-recovered file must NOT
+    // wipe the first load's recovery report before init() shows it.
+    // A load that recovers or fails overwrites the flags with its own
+    // report; a clean load leaves them exactly as they were.
     const readState = (file) => {
       const raw = fs.readFileSync(file, 'utf8');
       const parsed = JSON.parse(raw);
       return Object.assign(emptyState(), parsed);
     };
+    // v1.1.9 (2026-11-15 incident): the newest backup can itself be the
+    // empty state, so a recovery never trusts it blindly — it takes the
+    // newest backup that actually has products (or, failing that, logins).
+    const recoverFromGoodBackup = (why) => {
+      const good = this.newestGoodBackup();
+      if (!good.ok) return false;
+      this.state = good.state;
+      this.recoveredFromBackup = true;
+      this.loadError = why + ' — backup "' + good.name + '" se data wapas laya gaya hai.';
+      try { this._saveRecovered(); } catch (saveErr) { /* keep running on the recovered state */ }
+      return true;
+    };
+    // v1.1.9 one-time fresh-seed migration: the user chose a fresh start
+    // for this release, so the first launch on a lost or empty state
+    // loads the new seed (12 products, logins) instead of starting
+    // empty. Flag-guarded (settings.v119FreshSeedApplied) — once
+    // applied, later losses auto-recover from a good backup instead of
+    // re-seeding. The write uses _saveRecovered() (atomic, no .bak
+    // touch): the file on disk is empty/corrupt and must never become
+    // the last-good .bak copy (same rule as recoverFromGoodBackup).
+    const applyFreshSeed = () => {
+      try {
+        if (!fs.existsSync(SEED_FILE)) return false;
+        const raw = fs.readFileSync(SEED_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        delete parsed._note;
+        // v1.1.9 fix (2026-11-15): the user's laptop already has an
+        // Owner login he created after the data loss (0 products, 1
+        // user), so the migration must keep logins he already has —
+        // replacing the user list would delete his Owner. Existing
+        // users WIN over seed users: they go first, a seed user is
+        // skipped when its username already exists, and the seed
+        // Owner is skipped when an existing user already has the
+        // Owner role (his PIN wins, so there is never a second Owner).
+        const existingUsers = (this.state.appUsers || []).slice();
+        const oldSettings = Object.assign({}, this.state.settings || {});
+        this.state = Object.assign(emptyState(), parsed);
+        const seedUsers = this.state.appUsers || [];
+        const merged = existingUsers.slice();
+        for (const s of seedUsers) {
+          const nameTaken = merged.some((m) => String(m.username || '').toLowerCase() === String(s.username || '').toLowerCase());
+          if (nameTaken) continue;
+          if (s.role === 'Owner' && merged.some((m) => m.role === 'Owner')) continue;
+          merged.push(s);
+        }
+        this.state.appUsers = merged;
+        this.state.settings = Object.assign({}, parsed.settings || {}, oldSettings, { v119FreshSeedApplied: true });
+        this.recoveredFromBackup = true;
+        this.loadError = 'Naya data load ho gaya hai — 12 products aur logins tayyar hain.';
+        try { this._saveRecovered(); } catch (saveErr) { /* keep running on the seeded state */ }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
     if (fs.existsSync(DATA_FILE)) {
       try {
         this.state = readState(DATA_FILE);
+        // The file parses but holds no products — the 2026-11-15
+        // empty-state start. v1.1.9 fresh seed FIRST (the fresh start
+        // the user chose): first launch with no products becomes the
+        // new seed. Only if the seed cannot be applied (already
+        // applied, or no seed file) fall back to auto-recovery from a
+        // good backup. NOTE: the trigger is products == 0 alone, not
+        // products == 0 AND users == 0 — the user's laptop already
+        // has an Owner login he created after the data loss, and
+        // applyFreshSeed merges existing users so his Owner survives.
+        if ((this.state.products || []).length === 0) {
+          const seeded = !((this.state.settings || {}).v119FreshSeedApplied) && applyFreshSeed();
+          if (!seeded && !recoverFromGoodBackup('Khaali data mila')) {
+            this.recoveredFromBackup = false;
+            this.loadError = 'Khaali data mila aur koi acha backup nahi mila — Backup se restore karein ya naya data add karein.';
+          }
+        }
       } catch (e) {
         // Main file is corrupt — try the last-good backup copy.
         try {
@@ -291,8 +374,18 @@ const DB = {
           this.loadError = 'Main data file kharab thi — pichli achi copy (.bak) se data wapas laya gaya hai.';
           try { this.save(); } catch (saveErr) { /* keep running on the recovered state */ }
         } catch (bakErr) {
-          this.state = emptyState();
-          this.loadError = 'Data file kharab thi aur backup bhi nahi mila — khaali data se shuru kiya gaya hai. Backup se restore karein.';
+          // v1.1.9: .bak also failed — try the newest GOOD backup
+          // before giving up and starting empty.
+          if (!recoverFromGoodBackup('Data file kharab thi')) {
+            // v1.1.9 one-time fresh seed (same rule as the empty
+            // state): only when the migration has not been applied yet.
+            const seeded = !((this.state.settings || {}).v119FreshSeedApplied) && applyFreshSeed();
+            if (!seeded) {
+              this.state = emptyState();
+              this.recoveredFromBackup = false;
+              this.loadError = 'Data file kharab thi aur backup bhi nahi mila — khaali data se shuru kiya gaya hai. Backup se restore karein.';
+            }
+          }
         }
       }
     } else if (fs.existsSync(SEED_FILE)) {
@@ -300,6 +393,11 @@ const DB = {
       const parsed = JSON.parse(raw);
       delete parsed._note;
       this.state = Object.assign(emptyState(), parsed);
+      if (!this.state.settings) this.state.settings = {};
+      // v1.1.9: a seed load counts as the fresh seed being applied, so
+      // a later data-loss empty state auto-recovers from a good backup
+      // instead of re-seeding.
+      this.state.settings.v119FreshSeedApplied = true;
       this.save();
     } else {
       this.state = emptyState();
@@ -390,6 +488,16 @@ const DB = {
         fs.writeFileSync(BAK_FILE, prev, 'utf8');
       }
     } catch (e) { /* a corrupt previous file is not worth backing up */ }
+    fs.renameSync(tmpFile, DATA_FILE);
+  },
+
+  // Atomic write of the current state WITHOUT touching the .bak copy.
+  // Used after a recovery (v1.1.9): the file on disk is corrupt or
+  // empty, and it must never become the "last good" .bak copy.
+  _saveRecovered() {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const tmpFile = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmpFile, JSON.stringify(this.state, null, 2), 'utf8');
     fs.renameSync(tmpFile, DATA_FILE);
   },
 
@@ -818,23 +926,53 @@ const DB = {
     }
   },
 
-  // Replace current data with the newest verified backup. Returns
-  // { ok, at } or { ok: false, message } (Roman Urdu).
+  // v1.1.9 (2026-11-15 incident): the NEWEST backup is not trusted
+  // blindly — after the data loss it was itself the empty state, so
+  // "Restore Latest" kept restoring nothing. Scan backups newest-first
+  // and take the first one that actually holds data: products present
+  // (a real backup always has products and branches). If no backup has
+  // products, fall back to the newest backup that at least has logins.
+  // Returns { ok, name, at, state, products, sales, logins } or { ok: false }.
+  newestGoodBackup() {
+    const info = this.backupInfo();
+    let loginFallback = null;
+    for (const f of info.files) {
+      let parsed = null;
+      try { parsed = JSON.parse(fs.readFileSync(f.path, 'utf8')); } catch (e) { continue; }
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products) || !Array.isArray(parsed.branches)) continue;
+      const logins = Array.isArray(parsed.appUsers) ? parsed.appUsers.length : 0;
+      const sales = Array.isArray(parsed.sales) ? parsed.sales.length : 0;
+      if (parsed.products.length > 0) {
+        return { ok: true, name: f.name, at: f.at, state: Object.assign(emptyState(), parsed),
+          products: parsed.products.length, sales, logins };
+      }
+      if (!loginFallback && logins > 0) {
+        loginFallback = { ok: true, name: f.name, at: f.at, state: Object.assign(emptyState(), parsed),
+          products: 0, sales, logins };
+      }
+    }
+    return loginFallback || { ok: false };
+  },
+
+  // Replace current data with the newest GOOD backup (v1.1.9: the newest
+  // backup can itself be the empty state — it is skipped, never
+  // restored). Returns { ok, at, name, products, sales, logins } or
+  // { ok: false, message } (Roman Urdu).
   restoreLatestBackup() {
     const info = this.backupInfo();
     if (!info.files.length) return { ok: false, message: 'Koi backup nahi mila — pehle backup banayein.' };
+    // Read the good backup into memory FIRST: the safety backup below
+    // writes a new file and prunes to the last 7, which must never be
+    // able to push the good backup out before it is read.
+    const good = this.newestGoodBackup();
+    if (!good.ok) return { ok: false, message: 'Koi acha backup nahi mila — tamam backups khaali hain ya kharab hain.' };
     try {
-      const raw = fs.readFileSync(info.files[0].path, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products) || !Array.isArray(parsed.branches)) {
-        return { ok: false, message: 'Backup file sahi nahi hai — restore nahi ho saka.' };
-      }
       // Keep a safety copy of the current (possibly broken) state first.
       try { this.backup(); } catch (e) { /* ignore */ }
-      this.state = Object.assign(emptyState(), parsed);
+      this.state = good.state;
       if (this.state.settings.sessionTimeoutMinutes == null) this.state.settings.sessionTimeoutMinutes = 15;
       this.save();
-      return { ok: true, at: info.files[0].at };
+      return { ok: true, at: good.at, name: good.name, products: good.products, sales: good.sales, logins: good.logins };
     } catch (e) {
       return { ok: false, message: 'Backup restore nahi ho saka: ' + (e && e.message ? e.message : 'unknown error') };
     }
