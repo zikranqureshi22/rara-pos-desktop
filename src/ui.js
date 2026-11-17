@@ -222,6 +222,17 @@ const App = {
     if (loginThemeBtn) loginThemeBtn.addEventListener('click', () => { if (loginMenu) loginMenu.hidden = true; this.toggleTheme(); });
     const loginRestoreBtn = document.getElementById('login-restore-btn');
     if (loginRestoreBtn) loginRestoreBtn.addEventListener('click', () => { if (loginMenu) loginMenu.hidden = true; this.restoreFromLogin(); });
+    // v1.1.10: "Branch Badlein" — resets the saved login-branch choice
+    // to "all" so every login shows again (the discreet way back from
+    // a Township-only laptop).
+    const loginBranchBtn = document.getElementById('login-branch-btn');
+    if (loginBranchBtn) loginBranchBtn.addEventListener('click', () => {
+      if (loginMenu) loginMenu.hidden = true;
+      this.setLoginBranch('all');
+      this._selectedLoginUser = null;
+      this.renderLogin();
+      this.notify('Branch choice reset — sab logins dikh rahe hain', 'info');
+    });
     const logoutBtn = document.getElementById('logout-btn');
     if (logoutBtn) logoutBtn.addEventListener('click', () => this.logout());
     const branchSel = document.getElementById('branch-select');
@@ -497,6 +508,10 @@ const App = {
     this.perf.switches.push({ screen: screenName, ms: this.perf.lastSwitchMs });
     if (this.perf.switches.length > 50) this.perf.switches.shift();
     window.scrollTo(0, 0);
+    // v1.1.10: the shell is viewport-tall, so the screen itself is
+    // the scroll container — reset its scroll too on navigation.
+    const sc = document.getElementById('screen');
+    if (sc) sc.scrollTop = 0;
   },
 
   renderHeader() {
@@ -543,20 +558,86 @@ const App = {
     if (login) login.style.display = show ? 'none' : 'flex';
   },
 
+  /* ----- login branch choice (v1.1.10) ----- */
+  // The login screen can be locked to one branch — for the new Township
+  // laptop, only the RARA Town (township) login shows. The choice is
+  // remembered on this device (localStorage), so the Township laptop
+  // stays Township-only. "Branch Badlein" in the login ⋮ menu resets
+  // it to "all" — the Owner is never permanently locked out.
+  // Stored values: 'all' | 'outlet' | 'town' (semantic, not numeric
+  // branch ids, so they survive any branch-id change).
+  loginBranchChoice() {
+    try {
+      const v = localStorage.getItem('rara-pos-login-branch');
+      return (v === 'outlet' || v === 'town') ? v : 'all';
+    } catch (e) { return 'all'; }
+  },
+  setLoginBranch(v) {
+    try { localStorage.setItem('rara-pos-login-branch', (v === 'outlet' || v === 'town') ? v : 'all'); } catch (e) { /* private mode */ }
+  },
+  townBranch() {
+    const bs = this.state.branches || [];
+    return bs.find((b) => /town/i.test(b.name || '')) || bs.find((b) => String(b.id) === '3') || null;
+  },
+  outletBranch() {
+    const bs = this.state.branches || [];
+    return bs.find((b) => String(b.id) === '2') || bs.find((b) => /outlet/i.test(b.name || '') && !/town/i.test(b.name || '')) || null;
+  },
+  // Which logins the login screen shows for a branch choice. 'town'
+  // shows ONLY the Township login (no Owner, no others) — that is the
+  // whole point for the new Township laptop. 'outlet' shows the Owner
+  // (who manages the main outlet) plus the Outlet branch's logins.
+  loginsForBranch(choice) {
+    const users = (this.state.appUsers || []).filter((u) => u.isActive !== false && u.active !== false);
+    if (choice === 'town') {
+      const t = this.townBranch();
+      if (!t) return [];
+      return users.filter((u) => String(u.branchId) === String(t.id));
+    }
+    if (choice === 'outlet') {
+      const o = this.outletBranch();
+      return users.filter((u) => u.role === 'Owner' || (o && String(u.branchId) === String(o.id)));
+    }
+    return users;
+  },
+
   /* ----- login / owner setup / logout ----- */
   renderLogin() {
     this.showShell(false);
     const body = document.getElementById('login-body');
     if (!body) return;
     body.innerHTML = '';
-    const users = (this.state.appUsers || []).filter((u) => u.isActive !== false && u.active !== false);
-    if (users.length === 0) {
+    const allUsers = (this.state.appUsers || []).filter((u) => u.isActive !== false && u.active !== false);
+    if (allUsers.length === 0) {
       body.appendChild(this.ownerSetupForm());
       return;
     }
+    // v1.1.10: branch choice — 'all' shows every login (as before);
+    // 'outlet' / 'town' show only that branch's logins.
+    const branchChoice = this.loginBranchChoice();
+    const users = this.loginsForBranch(branchChoice);
     const wrap = el('<div></div>');
     wrap.appendChild(el('<h3 style="text-align:left">Login Karein</h3>'));
     wrap.appendChild(el('<p class="muted" style="text-align:left">Apna naam chunein aur PIN dalein.</p>'));
+    // v1.1.10: branch selector (only when showing all branches) + a
+    // small note when locked to one branch. If the chosen branch has
+    // no login at all, the selector comes back so nobody is stuck.
+    if (branchChoice === 'all' || users.length === 0) {
+      const branchRow = el('<div class="login-branch-row" id="login-branch-row"></div>');
+      const mkBtn = (val, label) => {
+        const b = el('<button type="button" class="btn branch-choice-btn' + (branchChoice === val ? ' selected' : '') + '">' + esc(label) + '</button>');
+        b.addEventListener('click', () => { this.setLoginBranch(val); this._selectedLoginUser = null; this.renderLogin(); });
+        return b;
+      };
+      branchRow.appendChild(mkBtn('all', 'Sab Branches'));
+      branchRow.appendChild(mkBtn('outlet', 'RARA Outlet'));
+      branchRow.appendChild(mkBtn('town', 'RARA Town'));
+      wrap.appendChild(branchRow);
+      if (users.length === 0) wrap.appendChild(el('<p class="muted" style="text-align:left">Is branch ke liye koi login nahi mila — upar se branch badlein.</p>'));
+    } else {
+      const branchLabel = branchChoice === 'town' ? 'RARA Town' : 'RARA Outlet';
+      wrap.appendChild(el('<p class="muted" style="text-align:left">' + esc(branchLabel) + ' — sirf is branch ka login dikh raha hai. (Branch badalne ke liye upar ⋮ menu &gt; Branch Badlein)</p>'));
+    }
     // PIN brute-force lock message (v1.1.5): shows under the form when
     // the selected login is locked, with the remaining lock time.
     const lockMsg = el('<p class="muted" style="text-align:left"></p>');

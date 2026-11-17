@@ -19,6 +19,24 @@
   function fmtDate(x) { try { return new Date(x).toLocaleString('en-GB'); } catch (e) { return String(x || ''); } }
   function fmtDay(x) { try { return new Date(x).toLocaleDateString('en-GB'); } catch (e) { return String(x || ''); } }
   function isOwner() { try { if (window.App && App.canSeeCost) return !!App.canSeeCost(); } catch (e) {} return !!(window.App && App.user && App.user.role === 'Owner'); }
+  // v1.1.10: Expenses gating matches the Expenses screen exactly
+  // (management.js: canAction('expenses', isOwnerOrManager)) — Owner
+  // and Manager only. Franchise, Salesman, Cashier never see expenses.
+  function canSeeExpenses() {
+    try { if (window.App && App.can) { var r = App.can('expenses'); if (typeof r === 'boolean') return r; } } catch (e) {}
+    var role = (window.App && App.user && App.user.role) || '';
+    return role === 'Owner' || role === 'Manager';
+  }
+  // Expense dates are stored as 'YYYY-MM-DD' (management.js: the date
+  // input value or todayISO()). new Date('YYYY-MM-DD') parses as UTC
+  // midnight, which shifts the day in timezones west of UTC — parse as
+  // a LOCAL date instead so "date by date" is right everywhere.
+  function expenseDate(e) {
+    var d = e.date || e.createdAt || '';
+    var m = String(d).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return new Date(d);
+  }
   function saleDate(s) { return s.date || s.createdAt || s.timestamp || s.time || s.saleDate; }
   function saleItems(s) { return s.items || s.lines || s.products || []; }
   function itemQty(it) { return Number(it.qty != null ? it.qty : (it.quantity != null ? it.quantity : 1)) || 0; }
@@ -274,6 +292,38 @@
         '<div class="card"><h3>Product-wise Cost &amp; Profit</h3>' + pwHtml + '</div>';
     }
 
+    // ---- v1.1.10: Expenses on the Dashboard, date by date ----
+    // Same date filter state as the Owner summary above (Today /
+    // Yesterday / Custom), same role gating as the Expenses screen
+    // (Owner + Manager only). Total for the selected date + the
+    // date-wise list (each expense with its date and amount).
+    var expensesHtml = '';
+    if (canSeeExpenses()) {
+      var fDate2 = filterDate();
+      var dayExpenses = expenses.filter(function (e) { return e.date && sameDay(expenseDate(e), fDate2); })
+        .sort(function (a, b) { return new Date(b.date || 0) - new Date(a.date || 0); });
+      var dayExpTotal = dayExpenses.reduce(function (a, e) { return a + (Number(e.amount) || 0); }, 0);
+      var expRows = dayExpenses.length
+        ? '<table class="tbl" id="dashboard-expenses-table"><thead><tr><th>Date</th><th>Title</th><th>Category</th><th>Branch</th><th>Amount</th></tr></thead><tbody>' +
+          dayExpenses.map(function (e) {
+            return '<tr><td>' + esc(fmtDay(e.date)) + '</td><td>' + esc(e.title || '') + '</td><td>' + esc(e.category || '') + '</td><td>' + esc(e.branchName || branchName(e.branchId)) + '</td><td>' + esc(money(e.amount)) + '</td></tr>';
+          }).join('') +
+          '<tr style="font-weight:700"><td colspan="4">Total — ' + esc(filterLabel()) + '</td><td>' + esc(money(dayExpTotal)) + '</td></tr>' +
+          '</tbody></table>'
+        : '<p>Is date par koi expense nahi hai.</p>';
+      expensesHtml =
+        '<div class="card" style="margin-top:12px"><h3>Expenses — ' + esc(filterLabel()) + '</h3>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
+        '<button id="exp-filter-today" class="btn" style="' + (dashFilter.mode === 'today' ? 'background:#0f766e;color:#fff' : '') + '">Today</button>' +
+        '<button id="exp-filter-yesterday" class="btn" style="' + (dashFilter.mode === 'yesterday' ? 'background:#0f766e;color:#fff' : '') + '">Yesterday</button>' +
+        '<button id="exp-filter-custom" class="btn" style="' + (dashFilter.mode === 'custom' ? 'background:#0f766e;color:#fff' : '') + '">Custom Date</button>' +
+        '<input id="exp-filter-date" type="date" value="' + esc(localISO(fDate2)) + '" style="padding:8px;border:1px solid #ccc;border-radius:6px">' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0">' +
+        card('Total Expenses', esc(money(dayExpTotal)), dayExpenses.length + ' expense(s) — ' + esc(filterLabel())) + '</div>' +
+        expRows + '</div>';
+    }
+
     var branchHtml = branchRows.length
       ? '<table class="tbl"><thead><tr><th>Branch</th><th>Orders</th><th>Total Sales</th></tr></thead><tbody>' +
         branchRows.map(function (r) { return '<tr><td>' + esc(r.name) + '</td><td>' + r.orders + '</td><td>' + esc(money(r.total)) + '</td></tr>'; }).join('') +
@@ -320,6 +370,7 @@
       '<h3>Business Overview</h3>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0">' + businessCards + '</div>' +
       ownerExtra +
+      expensesHtml +
       '<div class="card"><h3>Branch-wise Sales</h3>' + branchHtml + '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">' +
       '<div class="card"><h3>Best Sellers</h3>' + bestHtml + '</div>' +
@@ -338,6 +389,17 @@
       if (fc) fc.addEventListener('click', function () { dashFilter.mode = 'custom'; rerender(); });
       var fd = containerEl.querySelector('#dash-filter-date');
       if (fd) fd.addEventListener('change', function () { dashFilter.customDate = fd.value; dashFilter.mode = 'custom'; rerender(); });
+      // v1.1.10: the Expenses card carries its own filter buttons (the
+      // Manager has no Owner filter bar) — same shared dashFilter state,
+      // so both controls always agree after a re-render.
+      var et = containerEl.querySelector('#exp-filter-today');
+      if (et) et.addEventListener('click', function () { dashFilter.mode = 'today'; rerender(); });
+      var ey = containerEl.querySelector('#exp-filter-yesterday');
+      if (ey) ey.addEventListener('click', function () { dashFilter.mode = 'yesterday'; rerender(); });
+      var ec = containerEl.querySelector('#exp-filter-custom');
+      if (ec) ec.addEventListener('click', function () { dashFilter.mode = 'custom'; rerender(); });
+      var ed = containerEl.querySelector('#exp-filter-date');
+      if (ed) ed.addEventListener('change', function () { dashFilter.customDate = ed.value; dashFilter.mode = 'custom'; rerender(); });
     })();
   };
 })();

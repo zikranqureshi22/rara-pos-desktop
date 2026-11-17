@@ -66,7 +66,15 @@ a { color: var(--accent); }
 small, .muted { color: var(--muted); }
 
 /* ---------- Layout ---------- */
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; }
+/* v1.1.10: the shell is exactly one viewport tall (height, not
+   min-height), so .screen — not the window — is the vertical scroll
+   container. That is what makes the Sale screen's sticky side cart
+   work: position:sticky sticks to the nearest scrollport, and when
+   the window was the scroller .screen (overflow-x:auto makes it a
+   scroll container that never scrolls) trapped the cart and let it
+   scroll away. With the shell constrained, .screen scrolls
+   internally and the cart sticks to its top. */
+.app-shell { height: 100vh; display: flex; flex-direction: column; }
 .app-header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: var(--header-bg); border-bottom: 1px solid var(--border);
@@ -85,6 +93,11 @@ small, .muted { color: var(--muted); }
   width: 220px; flex: 0 0 220px; background: var(--sidebar-bg);
   border-right: 1px solid var(--border); padding: 12px 8px;
   display: flex; flex-direction: column; gap: 2px;
+  /* v1.1.10: the shell is viewport-tall now, so a long nav list
+     scrolls inside the sidebar instead of overflowing the shell
+     (which would make the window scroll again and break the
+     sticky cart). */
+  overflow-y: auto;
 }
 .sidebar button.nav-item {
   display: block; width: 100%; text-align: left; background: none; border: none;
@@ -94,7 +107,7 @@ small, .muted { color: var(--muted); }
 .sidebar button.nav-item:hover { background: var(--hover); }
 .sidebar button.nav-item.active { background: var(--primary); color: var(--primary-text); font-weight: 700; }
 .sidebar button.nav-item:disabled { opacity: .38; cursor: not-allowed; }
-.screen { flex: 1; padding: 18px; min-width: 0; overflow-x: auto; }
+.screen { flex: 1; padding: 18px; min-width: 0; overflow-x: auto; overflow-y: auto; }
 
 /* ---------- Cards / tables / forms ---------- */
 .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px var(--shadow); }
@@ -207,6 +220,11 @@ body[data-theme="dark"] .warning-banner { background: #4a3800; color: #ffe082; b
 .login-menu-list { position: absolute; top: 42px; right: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px var(--shadow); min-width: 230px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
 .login-menu-item { text-align: left; }
 
+/* ---------- Login branch choice (v1.1.10) ---------- */
+.login-branch-row { display: flex; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+.login-branch-row .btn { flex: 1; padding: 8px 6px; font-size: 14px; white-space: normal; }
+.branch-choice-btn.selected { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+
 /* ---------- Confirm dialog ---------- */
 .confirm-overlay {
   position: fixed; inset: 0; z-index: 150; background: rgba(0,0,0,.55);
@@ -217,6 +235,18 @@ body[data-theme="dark"] .warning-banner { background: #4a3800; color: #ffe082; b
 
 /* ---------- POS ---------- */
 .pos-layout { display: grid; grid-template-columns: 1fr 380px; gap: 16px; align-items: start; }
+/* ---------- Sticky side cart (v1.1.10) ---------- */
+/* The Sale screen is two columns: products scroll on the left, the cart
+   panel sticks to the top of the screen on the right. The panel never
+   grows past the viewport: cart lines + customer + payment scroll
+   inside it (.pos-cart-scroll), and the Complete Sale button is pinned
+   at its bottom (.pos-cart-complete) so it is always visible without
+   scrolling the screen. The 150px allowance covers the header (which
+   can wrap to two rows, ~111px) + the screen's 18px padding + margin,
+   so the button stays inside the viewport even with a tall header. */
+.pos-cart { position: sticky; top: 0; display: flex; flex-direction: column; max-height: calc(100vh - 150px); }
+.pos-cart-scroll { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding-right: 4px; }
+.pos-cart-complete { flex: 0 0 auto; }
 .pos-search-row { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .pos-search-row .input { flex: 1; min-width: 180px; }
 .product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
@@ -326,6 +356,10 @@ body[data-theme="dark"] .warning-banner { background: #4a3800; color: #ffe082; b
 /* ---------- Mobile ---------- */
 @media (max-width: 900px) {
   .pos-layout { grid-template-columns: 1fr; }
+  /* Single column on small screens: the cart stacks below the products
+     and scrolls normally — sticky + capped height make no sense there. */
+  .pos-cart { position: static; max-height: none; }
+  .pos-cart-scroll { overflow: visible; }
   .grid-2, .grid-3 { grid-template-columns: 1fr; }
   /* Sidebar collapses to a horizontal scrollable strip so the screen
    * keeps its full width on small laptops and tablets. */

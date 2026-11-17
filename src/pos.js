@@ -416,11 +416,20 @@ function renderPos(container) {
     barcodeInput.focus();
   });
 
-  /* ---- Cart panel ---- */
-  const right = el('<div class="card"></div>');
+  /* ---- Cart panel (v1.1.10: sticky side cart) ---- */
+  // Two-column layout: products on the left, cart on the right. The
+  // cart panel sticks to the top of the screen while the product grid
+  // scrolls, and the Complete Sale button is pinned at the panel's
+  // bottom so it is always visible without scrolling the screen.
+  // Cart lines + customer + payment live in the panel's own scroll
+  // area (.pos-cart-scroll), so a long cart never pushes the button
+  // out of view. Nothing else on the Sale screen is removed.
+  const right = el('<div class="card pos-cart"></div>');
   right.appendChild(el('<h2>Cart</h2>'));
+  const cartScroll = el('<div class="pos-cart-scroll"></div>');
+  right.appendChild(cartScroll);
   const cartBox = el('<div></div>');
-  right.appendChild(cartBox);
+  cartScroll.appendChild(cartBox);
   function drawCart() {
     cartBox.innerHTML = '';
     if (cart.length === 0) {
@@ -485,30 +494,32 @@ function renderPos(container) {
     else renderPos(container);
   }
 
-  /* ---- Customer + payment ---- */
+  /* ---- Customer + payment (inside the cart panel's scroll area) ---- */
   const custLabel = el('<label>Customer (optional — balance ho to zaroori)</label>');
-  right.appendChild(custLabel);
+  cartScroll.appendChild(custLabel);
   const custSel = el('<select class="input"><option value="">Walk-in Customer</option>' +
     (st.customers || []).map((c) => '<option value="' + esc(c.id) + '"' + (String(c.id) === String(selectedCustomerId) ? ' selected' : '') + '>' + esc(c.name) + (c.phone ? ' — ' + esc(c.phone) : '') + '</option>').join('') + '</select>');
   custSel.addEventListener('change', () => { selectedCustomerId = custSel.value; });
-  right.appendChild(custSel);
+  cartScroll.appendChild(custSel);
   const newCust = el('<div class="form-row"><div><label>Naya Customer — Naam</label><input class="input" id="nc-name" type="text" placeholder="Naam" value="' + esc(newCustomerName) + '"></div>' +
     '<div><label>Phone</label><input class="input" id="nc-phone" type="tel" placeholder="03xx-xxxxxxx" value="' + esc(newCustomerPhone) + '"></div></div>');
-  right.appendChild(newCust);
+  cartScroll.appendChild(newCust);
   newCust.querySelector('#nc-name').addEventListener('input', (e) => { newCustomerName = e.target.value; });
   newCust.querySelector('#nc-phone').addEventListener('input', (e) => { newCustomerPhone = e.target.value; });
 
-  right.appendChild(el('<label>Payment Method</label>'));
+  cartScroll.appendChild(el('<label>Payment Method</label>'));
   const paySel = el('<select class="input">' + ['Cash', 'JazzCash', 'Easypaisa', 'Card', 'Bank'].map((m) =>
     '<option' + (m === paymentMethod ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>');
   paySel.addEventListener('change', () => { paymentMethod = paySel.value; });
-  right.appendChild(paySel);
-  right.appendChild(el('<label>Paid Amount (Rs)</label>'));
+  cartScroll.appendChild(paySel);
+  cartScroll.appendChild(el('<label>Paid Amount (Rs)</label>'));
   const paidInput = el('<input class="input" type="number" min="0" placeholder="Paid amount" value="' + esc(paidAmount) + '">');
   paidInput.addEventListener('input', () => { paidAmount = paidInput.value; drawCart(); });
-  right.appendChild(paidInput);
+  cartScroll.appendChild(paidInput);
 
-  const completeBtn = el('<button type="button" class="btn btn-primary btn-block" style="margin-top:16px;font-size:17px;padding:13px">Sale Complete Karein</button>');
+  // Pinned at the panel's bottom (outside the scroll area) — always
+  // visible without scrolling, even with a long cart.
+  const completeBtn = el('<button type="button" class="btn btn-primary btn-block pos-cart-complete" style="margin-top:12px;font-size:17px;padding:13px">Sale Complete Karein</button>');
   completeBtn.addEventListener('click', () => completeSale(container));
   right.appendChild(completeBtn);
   layout.appendChild(right);
