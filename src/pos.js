@@ -88,6 +88,9 @@ function receiptText(sale) {
   lines.push('--------------------------------');
   lines.push('Subtotal: ' + money(sale.subtotal));
   if (sale.discount) lines.push('Bill Discount: -' + money(sale.discount));
+  // v1.1.11: delivery charges show only when charged; they are never
+  // refunded on a return, so the line stays on the bill as charged.
+  if (DB.deliveryChargesOf(sale)) lines.push('Delivery Charges: +' + money(DB.deliveryChargesOf(sale)));
   lines.push('Total: ' + money(saleTotal(sale)));
   lines.push('Payment: ' + (sale.paymentMethod || 'Cash'));
   lines.push('Paid: ' + money(salePaid(sale)));
@@ -130,6 +133,7 @@ function receiptHtml(sale) {
     '<table>' +
     '<tr><td>Subtotal</td><td class="r-right">' + money(sale.subtotal) + '</td></tr>' +
     (sale.discount ? '<tr><td>Bill Discount</td><td class="r-right">-' + money(sale.discount) + '</td></tr>' : '') +
+    (DB.deliveryChargesOf(sale) ? '<tr><td>Delivery Charges</td><td class="r-right">+' + money(DB.deliveryChargesOf(sale)) + '</td></tr>' : '') +
     '<tr><td class="r-bold">Total</td><td class="r-right r-bold">' + money(saleTotal(sale)) + '</td></tr>' +
     '<tr><td>Payment (' + esc(sale.paymentMethod || 'Cash') + ')</td><td class="r-right">' + money(salePaid(sale)) + '</td></tr>' +
     '<tr><td class="r-bold">Balance</td><td class="r-right r-bold">' + money(saleBalance(sale)) + '</td></tr>' +
@@ -318,6 +322,7 @@ window.App.processReturn = processReturn;
 /* ---------------- POS screen ---------------- */
 let cart = [];            // [{productId, qty, discount}]
 let billDiscount = 0;
+let deliveryCharges = 0;  // v1.1.11: charged below the cart lines, added to the total
 let paymentMethod = 'Cash';
 let paidAmount = '';
 let selectedCustomerId = '';
@@ -331,7 +336,8 @@ function lineTotal(line) {
   return price * line.qty - (Number(line.discount) || 0);
 }
 function cartSubtotal() { return cart.reduce((a, l) => a + lineTotal(l), 0); }
-function cartTotal() { return Math.max(0, cartSubtotal() - (Number(billDiscount) || 0)); }
+// v1.1.11: Total = items subtotal − bill discount + delivery charges.
+function cartTotal() { return Math.max(0, cartSubtotal() - (Number(billDiscount) || 0) + (Number(deliveryCharges) || 0)); }
 
 function addToCart(product, qty) {
   const branchId = window.App.currentBranchId();
@@ -356,7 +362,7 @@ function renderPos(container) {
     '<div class="btn-row"><button type="button" class="btn" id="pos-clear">Cart Clear Karein</button></div></div>');
   container.appendChild(head);
   head.querySelector('#pos-clear').addEventListener('click', () => {
-    cart = []; billDiscount = 0; paidAmount = ''; renderPos(container);
+    cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; renderPos(container);
   });
 
   const layout = el('<div class="pos-layout"></div>');
@@ -471,6 +477,7 @@ function renderPos(container) {
     const totals = el('<div style="margin-top:12px">' +
       '<div class="totals-row"><span>Subtotal</span><span>' + money(subtotal) + '</span></div>' +
       '<div class="totals-row"><span>Bill Discount (Rs)</span><span><input class="input" id="bill-discount" type="number" min="0" value="' + (Number(billDiscount) || 0) + '" style="width:130px;text-align:right"></span></div>' +
+      '<div class="totals-row"><span>Delivery Charges (Rs)</span><span><input class="input" id="delivery-charges" type="number" min="0" value="' + (Number(deliveryCharges) || 0) + '" style="width:130px;text-align:right"></span></div>' +
       '<div class="totals-row grand"><span>Total</span><span>' + money(total) + '</span></div>' +
       '<div class="totals-row"><span>Paid</span><span>' + money(paid) + '</span></div>' +
       '<div class="totals-row"><span>Balance Due</span><span>' + money(balance) + '</span></div>' +
@@ -479,6 +486,9 @@ function renderPos(container) {
     cartBox.appendChild(totals);
     const bd = totals.querySelector('#bill-discount');
     bd.addEventListener('change', () => { billDiscount = Math.max(0, Math.min(subtotal, Number(bd.value) || 0)); refreshPos(); });
+    // v1.1.11: same change-on-blur pattern as Bill Discount — empty = 0.
+    const dc = totals.querySelector('#delivery-charges');
+    dc.addEventListener('change', () => { deliveryCharges = Math.max(0, Number(dc.value) || 0); refreshPos(); });
   }
   drawCart();
 
@@ -606,7 +616,9 @@ function completeSaleInner(container) {
     branchName: window.App.branchName(branchId),
     cashier: window.App.user ? window.App.user.name : '',
     userId: window.App.user ? window.App.user.id : '',
-    items, subtotal, discount: Number(billDiscount) || 0, total,
+    items, subtotal, discount: Number(billDiscount) || 0,
+    // v1.1.11: delivery charges on this sale (0 when none was set).
+    deliveryCharges: Number(deliveryCharges) || 0, total,
     paymentMethod, paid: paid, paidAmount: paid, balance: balance, balanceDue: balance,
     customerId: customer ? customer.id : null, customerName: customer ? customer.name : '',
     customerPhone: customer ? (customer.phone || '') : '',
@@ -617,7 +629,7 @@ function completeSaleInner(container) {
   const inserted = DB.createSale ? DB.createSale(sale) : { sale, created: true };
   if (!inserted.created) {
     notify('Ye sale pehle se record ho chuki hai — dobara add nahi hui (' + saleBillNo(inserted.sale) + ')', 'warning');
-    cart = []; billDiscount = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
+    cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
     renderPos(container);
     showSaleDone(container, inserted.sale);
     return;
@@ -629,7 +641,7 @@ function completeSaleInner(container) {
   });
   save();
   notify('Sale kamyab — Bill ' + sale.billNo + ' (' + money(total) + ')', 'success');
-  cart = []; billDiscount = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
+  cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
   renderPos(container);
   showSaleDone(container, sale);
 }

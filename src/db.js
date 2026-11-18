@@ -708,6 +708,16 @@ const DB = {
   saleTotalOf(sale) {
     return Number(sale && sale.total != null ? sale.total : 0) || 0;
   },
+  // Delivery charges on a sale (v1.1.11): the amount charged for
+  // delivery on this sale, stored on the sale record by the Sale
+  // screen. Old sales (before v1.1.11) have no field — they charged
+  // no delivery, so they read as 0. Delivery is part of sale.total,
+  // so netSaleTotal() already includes it; a return refunds only the
+  // returned items' amounts (processReturn in pos.js), never the
+  // delivery charge.
+  deliveryChargesOf(sale) {
+    return Number(sale && sale.deliveryCharges != null ? sale.deliveryCharges : 0) || 0;
+  },
   netSaleTotal(sale) {
     return Math.max(0, this.saleTotalOf(sale) - this.returnsRefund(sale));
   },
