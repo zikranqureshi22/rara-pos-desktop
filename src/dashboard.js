@@ -163,11 +163,11 @@
         var t = saleDate(s) ? new Date(saleDate(s)).getTime() : 0;
         if (!t || t < opened) return;
         var m = String(s.paymentMethod || s.method || '').toLowerCase();
-        if (m.indexOf('cash') === -1) return;
+        if (m !== 'cash') return;
         // Cash kept from this sale = total minus any cash refunds on it.
         var cashRefund = DB.returnsOf(s).reduce(function (a, r) {
           var rm = String(r.method || s.paymentMethod || '').toLowerCase();
-          return a + (rm.indexOf('cash') !== -1 ? (Number(r.refund) || 0) : 0);
+          return a + (rm === 'cash' ? (Number(r.refund) || 0) : 0);
         }, 0);
         cashIn += Math.max(0, saleTotal(s) - cashRefund);
       });
@@ -175,19 +175,19 @@
         if (sess.branchId != null && p.branchId != null && String(p.branchId) !== String(sess.branchId)) return;
         var t = p.date ? new Date(p.date).getTime() : 0;
         if (!t || t < opened) return;
-        if (String(p.method || '').toLowerCase().indexOf('cash') !== -1) cashIn += Number(p.amount) || 0;
+        if (String(p.method || '').toLowerCase() === 'cash') cashIn += Number(p.amount) || 0;
       });
       (st.expenses || []).forEach(function (e) {
         var t = e.date ? new Date(e.date).getTime() : 0;
         if (!t || t < opened) return;
         if (sess.branchId != null && e.branchId != null && String(e.branchId) !== String(sess.branchId)) return;
-        if (String(e.method || e.paymentMethod || '').toLowerCase().indexOf('cash') !== -1) cashOut += Number(e.amount) || 0;
+        if (String(e.method || e.paymentMethod || '').toLowerCase() === 'cash') cashOut += Number(e.amount) || 0;
       });
       (st.supplierPayments || []).forEach(function (p) {
         if (sess.branchId != null && p.branchId != null && String(p.branchId) !== String(sess.branchId)) return;
         var t = p.date ? new Date(p.date).getTime() : 0;
         if (!t || t < opened) return;
-        if (String(p.method || '').toLowerCase().indexOf('cash') !== -1) cashOut += Number(p.amount) || 0;
+        if (String(p.method || '').toLowerCase() === 'cash') cashOut += Number(p.amount) || 0;
       });
       return opening + cashIn - cashOut;
     }

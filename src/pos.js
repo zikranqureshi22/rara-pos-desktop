@@ -14,6 +14,14 @@ DB.load();
  * line is used instead so the bill never loses its header. */
 let RECEIPT_LOGO = '';
 try { RECEIPT_LOGO = require('./receipt-logo.js'); } catch (e1) { try { RECEIPT_LOGO = require('./src/receipt-logo.js'); } catch (e2) { RECEIPT_LOGO = ''; } }
+/* JazzCash merchant auto-verification (v1.1.12): pure module — signing,
+ * request building, response classification. The merchant credentials
+ * themselves never enter this file: main.js holds them and talks to
+ * JazzCash; this file only sends payment parameters (amount, customer
+ * mobile, CNIC last 6, txn ref) over IPC and listens for the result. */
+let JazzCash = null;
+try { JazzCash = require('./jazzcash.js'); } catch (e1) { try { JazzCash = require('./src/jazzcash.js'); } catch (e2) { JazzCash = null; } }
+function getJazzcashIpc() { try { return require('electron').ipcRenderer; } catch (e) { return null; } }
 const state = DB.state;
 if (window.App) window.App.state = DB.state;
 
@@ -286,8 +294,109 @@ window.App.showBillPreview = showBillPreview;
 window.App.showBillPreviewHtml = showBillPreviewHtml;
 window.App.hideBillPreview = hideBillPreview;
 
+/* ---------------- JazzCash auto-verify (v1.1.12) ----------------
+ * The sale record is owned HERE (renderer/DB); main.js only talks to
+ * JazzCash and reports events. A sale is marked Verified ONLY on a
+ * signed JazzCash '000' answer (main verifies pp_SecureHash first).
+ * Anything else leaves the sale Pending for manual Owner verify. */
+function updateJazzcashStatusLine(saleId, html) {
+  try {
+    const elx = document.getElementById('jz-status-' + saleId);
+    if (elx) elx.innerHTML = html;
+  } catch (e) { /* sale-done box already closed — status lives on the sale record */ }
+}
+function markJazzcashVerified(saleId, ref) {
+  const sale = DB.saleById ? DB.saleById(saleId) : (S().sales || []).find((s) => String(s.id) === String(saleId));
+  if (!sale) return false;
+  if (String(sale.paymentStatus || '') === 'verified') return true;
+  sale.paymentStatus = 'verified';
+  sale.verifiedBy = 'JazzCash (auto)';
+  sale.verifiedAt = new Date().toISOString();
+  sale.jazzcash = sale.jazzcash || {};
+  sale.jazzcash.status = 'verified';
+  if (ref) sale.jazzcash.ref = String(ref);
+  save();
+  updateJazzcashStatusLine(saleId, '<b style="color:green">JazzCash Payment Verified ✓</b> — JazzCash ne confirm kiya' + (ref ? ' (Ref: ' + esc(ref) + ')' : ''));
+  notify('JazzCash payment confirm ho gaya — Bill ' + saleBillNo(sale) + ' ✓', 'success');
+  return true;
+}
+function markJazzcashFailed(saleId, status, message) {
+  const sale = DB.saleById ? DB.saleById(saleId) : (S().sales || []).find((s) => String(s.id) === String(saleId));
+  if (!sale) return false;
+  sale.jazzcash = sale.jazzcash || {};
+  sale.jazzcash.status = status || 'failed';
+  sale.jazzcash.failReason = String(message || '');
+  save();
+  const label = status === 'cancelled' ? 'Customer ne payment cancel kar di'
+    : status === 'expired' ? 'Payment request ki muddat khatam ho gayi'
+    : status === 'timeout' ? 'Customer ne 3 minute mein approve nahi kiya'
+    : 'JazzCash payment confirm nahi hui';
+  updateJazzcashStatusLine(saleId, '<b style="color:#b45309">' + esc(label) + '</b> — Payment Pending hai, Owner manual verify karega');
+  notify(label + ' — Bill ' + saleBillNo(sale) + ' Pending hai', 'warning');
+  return true;
+}
+// One-shot re-check ("Dobara Check Karein"): a single inquiry for a
+// sale whose customer says they approved. Verified → tick, else the
+// sale stays Pending with the JazzCash message.
+async function recheckJazzcash(sale) {
+  const ipc = getJazzcashIpc();
+  const ref = sale && sale.jazzcash ? sale.jazzcash.txnRefNo : '';
+  if (!ipc || !ref) { notify('JazzCash dobara check nahi ho saka', 'error'); return; }
+  notify('JazzCash se dobara check ho raha hai…', 'info');
+  try {
+    const res = await ipc.invoke('jazzcash-inquire', { txnRefNo: ref });
+    if (res && res.ok && res.status === 'verified') { markJazzcashVerified(sale.id, res.ref); return; }
+    if (res && res.ok) { notify('JazzCash: ' + (res.message || 'abhi Pending hai'), 'info'); updateJazzcashStatusLine(sale.id, 'JazzCash: ' + esc(res.message || 'abhi Pending hai')); return; }
+    notify('Masla: ' + ((res && res.message) || 'dobara check nahi ho saka'), 'error');
+  } catch (e) { notify('Masla: JazzCash dobara check nahi ho saka — internet check karein', 'error'); }
+}
+function startJazzcashAuto(sale, params) {
+  const ipc = getJazzcashIpc();
+  if (!ipc) { markJazzcashFailed(sale.id, 'failed', 'JazzCash start nahi ho saka'); return; }
+  try {
+    ipc.send('jazzcash-start', {
+      saleId: sale.id,
+      billNo: sale.billNo,
+      amountPaisa: JazzCash ? JazzCash.toPaisa(sale.total) : Math.round((Number(sale.total) || 0) * 100),
+      mobile: params.mobile,
+      cnicLast6: params.cnicLast6,
+      txnRefNo: sale.jazzcash ? sale.jazzcash.txnRefNo : ''
+    });
+  } catch (e) { markJazzcashFailed(sale.id, 'failed', 'JazzCash request nahi bheji ja saki'); }
+}
+// Main se aane wale JazzCash events — aik dafa register hote hain.
+(function wireJazzcashEvents() {
+  if (window.__raraJazzcashWired) return;
+  window.__raraJazzcashWired = true;
+  const ipc = getJazzcashIpc();
+  if (!ipc || typeof ipc.on !== 'function') return;
+  ipc.on('jazzcash-event', (_event, ev) => {
+    try {
+      const saleId = ev && ev.saleId;
+      if (!saleId) return;
+      const type = String(ev.type || '');
+      if (type === 'verified') { markJazzcashVerified(saleId, ev.ref || ''); return; }
+      if (type === 'failed' || type === 'cancelled' || type === 'expired' || type === 'timeout') {
+        markJazzcashFailed(saleId, type, ev.message || '');
+        return;
+      }
+      if (type === 'requested') {
+        updateJazzcashStatusLine(saleId, 'JazzCash: request bhej di gayi — customer apne phone par approve karein…');
+        return;
+      }
+      if (type === 'waiting') {
+        updateJazzcashStatusLine(saleId, 'JazzCash: customer ke approve ka intezar hai…');
+        return;
+      }
+    } catch (e) { /* a JazzCash event must never break the POS */ }
+  });
+})();
+
 /* ---------------- Sale processing ---------------- */
-function processReturn(sale, returnItems, refundMethod) {
+// v1.1.12: reason (4th arg) lazmi hai — UI dono jagah (Sales History
+// return form + Returns screen) check karta hai. Delivery charges
+// kabhi refund nahi hote (refund sirf items ka hissa hai).
+function processReturn(sale, returnItems, refundMethod, reason) {
   // returnItems: [{productId, qty}] — restocks + records refund.
   const st = S();
   const branchId = sale.branchId;
@@ -310,7 +419,7 @@ function processReturn(sale, returnItems, refundMethod) {
   });
   if (applied.length === 0) return null;
   sale.returns = sale.returns || [];
-  sale.returns.push({ id: 'ret_' + Date.now().toString(36), date: new Date().toISOString(), items: applied, refund: Math.round(refund), method: refundMethod || sale.paymentMethod, user: window.App.user ? window.App.user.name : '' });
+  sale.returns.push({ id: 'ret_' + Date.now().toString(36), date: new Date().toISOString(), items: applied, refund: Math.round(refund), method: refundMethod || sale.paymentMethod, reason: String(reason || '').trim(), user: window.App.user ? window.App.user.name : '' });
   const totalReturned = (sale.returns || []).reduce((a, r) => a + (r.items || []).reduce((b, x) => b + (Number(x.qty) || 0), 0), 0);
   const totalSold = (sale.items || []).reduce((a, i) => a + itemQty(i), 0);
   sale.status = totalReturned >= totalSold ? 'returned' : 'partial-return';
@@ -324,6 +433,31 @@ let cart = [];            // [{productId, qty, discount}]
 let billDiscount = 0;
 let deliveryCharges = 0;  // v1.1.11: charged below the cart lines, added to the total
 let paymentMethod = 'Cash';
+// v1.1.12: non-cash payment details (JazzCash/Easypaisa/Card/Bank) —
+// Receiving Account (Owner ke Settings accounts mein se) + Sender
+// Naam/Number + Transaction ID. Sale ke baad reset hote hain.
+let senderName = '';
+let senderNumber = '';
+let txnId = '';
+let paymentAccountId = '';
+// v1.1.12 JazzCash auto-verify: customer ka JazzCash number + CNIC ke
+// aakhri 6 digits (sirf request ke liye — sale record mein CNIC kabhi
+// save nahi hota). paymentScreenshot: manual non-cash sale ke saath
+// attach ki gayi screenshot (downscaled data URL, sale record mein).
+let customerJazzMobile = '';
+let customerCnicLast6 = '';
+let useJazzcashAuto = true;
+let paymentScreenshot = '';
+// Cached JazzCash merchant state (main se — configured? env? masked
+// merchant id). Password/salt kabhi renderer mein nahi aate.
+let jazzcashState = null;
+async function refreshJazzcashState() {
+  const ipc = getJazzcashIpc();
+  if (!ipc) { jazzcashState = { configured: false, env: 'sandbox', merchantIdMasked: '' }; return jazzcashState; }
+  try { jazzcashState = await ipc.invoke('jazzcash-get-state'); }
+  catch (e) { jazzcashState = { configured: false, env: 'sandbox', merchantIdMasked: '' }; }
+  return jazzcashState;
+}
 let paidAmount = '';
 let selectedCustomerId = '';
 let newCustomerName = '';
@@ -364,6 +498,13 @@ function renderPos(container) {
   head.querySelector('#pos-clear').addEventListener('click', () => {
     cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; renderPos(container);
   });
+  // v1.1.12: Shift banner — sale baghair shift ke bhi hoti hai, lekin
+  // shift khuli ho to sale us se jur jati hai. Shift band ho to yaad
+  // dilayein (Library wala banner).
+  if (window.App && window.App.openShift && !window.App.openShift()) {
+    const banner = el('<p class="muted" style="margin:2px 0 10px">Shift band hai — din ki sales shift se jodne ke liye Shift screen se <b>Start Shift</b> karein.</p>');
+    container.appendChild(banner);
+  }
 
   const layout = el('<div class="pos-layout"></div>');
   const left = el('<div class="card"></div>');
@@ -520,8 +661,133 @@ function renderPos(container) {
   cartScroll.appendChild(el('<label>Payment Method</label>'));
   const paySel = el('<select class="input">' + ['Cash', 'JazzCash', 'Easypaisa', 'Card', 'Bank'].map((m) =>
     '<option' + (m === paymentMethod ? ' selected' : '') + '>' + m + '</option>').join('') + '</select>');
-  paySel.addEventListener('change', () => { paymentMethod = paySel.value; });
+  paySel.addEventListener('change', () => { paymentMethod = paySel.value; renderPayExtra(); });
   cartScroll.appendChild(paySel);
+  // v1.1.12: non-cash payment details — Receiving Account + Sender
+  // Naam/Number + Transaction ID (teeno lazmi). Cash par chhupay.
+  const payExtra = el('<div id="payExtra"></div>');
+  cartScroll.appendChild(payExtra);
+  // v1.1.12: payment screenshot attach — file ko 1024px tak chhota
+  // karke JPEG banayein, taaki data file kabhi balloon na kare.
+  // Screenshot sirf sale record mein local save hota hai; Owner
+  // Sales History mein dekh sakta hai. Screenshot proof nahi hota —
+  // sirf record ke liye hai (fake ho sakta hai).
+  function downscaleScreenshot(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        try {
+          const maxDim = 1024;
+          let w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+          if (!w || !h) throw new Error('image');
+          const scale = Math.min(1, maxDim / Math.max(w, h));
+          w = Math.max(1, Math.round(w * scale));
+          h = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        } catch (e) { URL.revokeObjectURL(url); reject(e); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')); };
+      img.src = url;
+    });
+  }
+  function screenshotFieldHtml(wrap) {
+    const box = el('<div style="margin-top:8px"></div>');
+    box.appendChild(el('<label>Payment Screenshot (optional)</label>'));
+    if (paymentScreenshot) {
+      box.appendChild(el('<div><img src="' + esc(paymentScreenshot) + '" alt="Payment screenshot" style="max-width:100%;max-height:140px;border:1px solid #ccc;border-radius:6px"></div>'));
+      const rm = el('<button type="button" class="btn btn-sm" style="margin-top:4px">Screenshot Hatayein</button>');
+      rm.addEventListener('click', () => { paymentScreenshot = ''; renderPayExtra(); });
+      box.appendChild(rm);
+    } else {
+      const input = el('<input class="input" type="file" accept="image/*">');
+      input.addEventListener('change', async () => {
+        const file = input.files && input.files[0];
+        if (!file) return;
+        try {
+          const dataUrl = await downscaleScreenshot(file);
+          if (!JazzCash || !JazzCash.validateScreenshotDataUrl) { paymentScreenshot = dataUrl; renderPayExtra(); return; }
+          const chk = JazzCash.validateScreenshotDataUrl(dataUrl);
+          if (!chk.ok) { notify(chk.error || 'Screenshot attach nahi ho saka', 'error'); input.value = ''; return; }
+          paymentScreenshot = dataUrl;
+          renderPayExtra();
+        } catch (e) { notify('Screenshot attach nahi ho saka — dobara koshish karein', 'error'); input.value = ''; }
+      });
+      box.appendChild(input);
+    }
+    box.appendChild(el('<p class="muted" style="font-size:12px;margin:4px 0 0">Sirf record ke liye — screenshot proof nahi hota (fake ho sakta hai).</p>'));
+    wrap.appendChild(box);
+  }
+  function renderPayExtra() {
+    payExtra.innerHTML = '';
+    if (paymentMethod === 'Cash') return;
+    const wrap = el('<div style="margin-top:8px"></div>');
+    // v1.1.12 JazzCash auto-verify: merchant credentials save hon to
+    // POS khud JazzCash se confirm karta hai — receiving account /
+    // sender / Transaction ID ki zaroorat nahi. Customer ka JazzCash
+    // number + CNIC ke aakhri 6 digits dalein; customer apne phone par
+    // approve karega aur JazzCash ke jawab par foran Verified tick
+    // lagega. Manual tareeqa ab bhi maujood hai (toggle se).
+    const jcConfigured = !!(jazzcashState && jazzcashState.configured);
+    if (paymentMethod === 'JazzCash' && jcConfigured && useJazzcashAuto) {
+      wrap.appendChild(el('<p style="color:green;font-size:13px;margin:4px 0"><b>JazzCash Auto Verify ON</b> — JazzCash khud confirm karega (Merchant: ' + esc(jazzcashState.merchantIdMasked || '') + ', ' + esc(jazzcashState.env === 'live' ? 'Live' : 'Sandbox') + ')</p>'));
+      wrap.appendChild(el('<label>Customer JazzCash Number *</label>'));
+      const mobInput = el('<input class="input" type="tel" placeholder="03xx-xxxxxxx" value="' + esc(customerJazzMobile) + '">');
+      mobInput.addEventListener('input', (e) => { customerJazzMobile = e.target.value; });
+      wrap.appendChild(mobInput);
+      wrap.appendChild(el('<label style="margin-top:6px">Customer CNIC — Aakhri 6 Digits *</label>'));
+      const cnicInput = el('<input class="input" type="text" inputmode="numeric" maxlength="6" placeholder="123456" value="' + esc(customerCnicLast6) + '">');
+      cnicInput.addEventListener('input', (e) => { customerCnicLast6 = e.target.value; });
+      wrap.appendChild(cnicInput);
+      wrap.appendChild(el('<p class="muted" style="font-size:12px;margin:6px 0 0">POS customer ke number par payment request bhejega — customer apne phone par MPIN se approve karega. JazzCash ke confirm karte hi sale Verified ho jayegi. CNIC digits sale record mein save nahi hote.</p>'));
+      const manualBtn = el('<button type="button" class="btn btn-sm" style="margin-top:6px">Manual Tareeqa Use Karein (Screenshot / Transaction ID)</button>');
+      manualBtn.addEventListener('click', () => { useJazzcashAuto = false; renderPayExtra(); });
+      wrap.appendChild(manualBtn);
+      payExtra.appendChild(wrap);
+      return;
+    }
+    const accs = ((st.settings && st.settings.paymentAccounts) || []).filter((a) => String(a.method) === String(paymentMethod));
+    if (accs.length === 0) {
+      wrap.appendChild(el('<p style="color:var(--danger,#c0392b);font-size:13px;margin:4px 0">Is method (' + esc(paymentMethod) + ') ka koi Receiving Account Settings mein add nahi hai — Owner se add karwayein, us ke baghair sale nahi hogi.</p>'));
+    } else {
+      if (!paymentAccountId || !accs.some((a) => String(a.id) === String(paymentAccountId))) paymentAccountId = String(accs[0].id);
+      wrap.appendChild(el('<label>Receiving Account (kis account mein payment aayi) *</label>'));
+      const accSel = el('<select class="input">' + accs.map((a) => '<option value="' + esc(a.id) + '"' + (String(a.id) === String(paymentAccountId) ? ' selected' : '') + '>' + esc(a.name) + (a.number ? ' — ' + esc(a.number) : '') + '</option>').join('') + '</select>');
+      accSel.addEventListener('change', () => { paymentAccountId = accSel.value; });
+      wrap.appendChild(accSel);
+    }
+    wrap.appendChild(el('<label>Sender Naam *</label>'));
+    const sNameInput = el('<input class="input" type="text" placeholder="Sender ka naam" value="' + esc(senderName) + '">');
+    sNameInput.addEventListener('input', (e) => { senderName = e.target.value; });
+    wrap.appendChild(sNameInput);
+    wrap.appendChild(el('<label style="margin-top:6px">Sender Number *</label>'));
+    const sNumInput = el('<input class="input" type="tel" placeholder="Sender ka number (03xx-xxxxxxx)" value="' + esc(senderNumber) + '">');
+    sNumInput.addEventListener('input', (e) => { senderNumber = e.target.value; });
+    wrap.appendChild(sNumInput);
+    wrap.appendChild(el('<label style="margin-top:6px">Transaction ID / Reference Number *</label>'));
+    const txnInput = el('<input class="input" type="text" placeholder="Transaction ID" value="' + esc(txnId) + '">');
+    txnInput.addEventListener('input', (e) => { txnId = e.target.value; });
+    wrap.appendChild(txnInput);
+    screenshotFieldHtml(wrap);
+    if (paymentMethod === 'JazzCash' && jcConfigured && !useJazzcashAuto) {
+      const autoBtn = el('<button type="button" class="btn btn-sm" style="margin-top:6px">JazzCash Auto Verify Use Karein</button>');
+      autoBtn.addEventListener('click', () => { useJazzcashAuto = true; renderPayExtra(); });
+      wrap.appendChild(autoBtn);
+    }
+    if (paymentMethod === 'JazzCash' && !jcConfigured) {
+      wrap.appendChild(el('<p class="muted" style="font-size:12px;margin:6px 0 0">Auto verify ke liye Settings mein JazzCash Merchant credentials add karein — phir POS khud JazzCash se confirm karega.</p>'));
+    }
+    wrap.appendChild(el('<p class="muted" style="font-size:12px;margin:6px 0 0">Sale <b>Pending</b> rahegi jab tak Owner apne account mein check karke Verify na kare. Screenshot proof nahi.</p>'));
+    payExtra.appendChild(wrap);
+  }
+  renderPayExtra();
+  // JazzCash merchant state (main se) — aate hi panel dobara banayein
+  // taaki Auto Verify tabhi dikhe jab credentials save hon.
+  refreshJazzcashState().then(() => { if (paymentMethod === 'JazzCash') renderPayExtra(); });
   cartScroll.appendChild(el('<label>Paid Amount (Rs)</label>'));
   const paidInput = el('<input class="input" type="number" min="0" placeholder="Paid amount" value="' + esc(paidAmount) + '">');
   paidInput.addEventListener('input', () => { paidAmount = paidInput.value; drawCart(); });
@@ -568,6 +834,45 @@ function completeSaleInner(container) {
   let paid = Number(paidAmount) || 0;
   if (paid <= 0) paid = total; // full payment by default
   const balance = Math.max(0, total - paid);
+  // v1.1.12: Shift — khuli shift ho to sale us se jur jati hai; doosri
+  // branch ki khuli shift ho to sale block hoti hai (Library behaviour).
+  // Shift khuli na ho to bhi sale hoti hai (shiftId null).
+  let shiftId = null;
+  if (window.App && window.App.openShift) {
+    const open = window.App.openShift();
+    if (open) {
+      if (String(open.branchId) !== String(branchId)) {
+        notify('Aap ki shift ' + (open.branchName || 'doosri branch') + ' ki khuli hai — pehle use close karein, phir is branch mein sale karein', 'error');
+        return;
+      }
+      shiftId = open.id;
+    }
+  }
+  // v1.1.12: non-cash sale — Receiving Account + Sender Naam/Number +
+  // Transaction ID teeno lazmi; koi ek bhi missing ho to sale nahi hoti.
+  // JazzCash auto-verify: credentials save hon aur Auto mode on ho to
+  // is ki jagah customer ka JazzCash number + CNIC ke aakhri 6 digits
+  // lazmi hain. CNIC digits sale record mein save NAHI hote.
+  let jazzcashAuto = false;
+  let jazzcashMobile = '';
+  let jazzcashCnicLast6 = '';
+  let payAccount = null;
+  if (paymentMethod === 'JazzCash' && jazzcashState && jazzcashState.configured && useJazzcashAuto) {
+    if (!JazzCash) { notify('Masla: JazzCash auto verify band hai — manual tareeqa use karein', 'error'); return; }
+    const mob = JazzCash.normalizeMobile(customerJazzMobile);
+    if (!mob.ok) { notify(mob.error || 'Customer ka JazzCash number theek nahi hai', 'error'); return; }
+    const cn = JazzCash.validateCnicLast6(customerCnicLast6);
+    if (!cn.ok) { notify(cn.error || 'CNIC ke aakhri 6 digits theek nahi hain', 'error'); return; }
+    jazzcashAuto = true;
+    jazzcashMobile = mob.value;
+    jazzcashCnicLast6 = cn.value;
+  } else if (paymentMethod !== 'Cash') {
+    const accs = ((st.settings && st.settings.paymentAccounts) || []).filter((a) => String(a.method) === String(paymentMethod));
+    payAccount = accs.find((a) => String(a.id) === String(paymentAccountId)) || null;
+    if (!payAccount) { notify(paymentMethod + ' ka koi Receiving Account Settings mein add nahi hai — Owner se add karwayein', 'error'); return; }
+    if (!senderName.trim() || !senderNumber.trim()) { notify('Sender ka naam aur number lazmi hai', 'error'); return; }
+    if (!txnId.trim()) { notify('Transaction ID lazmi hai', 'error'); return; }
+  }
   let customer = (st.customers || []).find((c) => String(c.id) === String(selectedCustomerId));
   if (balance > 0) {
     const name = customer ? customer.name : newCustomerName.trim();
@@ -620,6 +925,22 @@ function completeSaleInner(container) {
     // v1.1.11: delivery charges on this sale (0 when none was set).
     deliveryCharges: Number(deliveryCharges) || 0, total,
     paymentMethod, paid: paid, paidAmount: paid, balance: balance, balanceDue: balance,
+    // v1.1.12: shift link + payment verification. Cash = verified;
+    // non-cash = pending jab tak Owner apne account mein check karke
+    // Verify na kare (screenshot proof nahi).
+    shiftId: shiftId,
+    senderName: paymentMethod === 'Cash' ? '' : senderName.trim(),
+    senderNumber: paymentMethod === 'Cash' ? '' : senderNumber.trim(),
+    txnId: paymentMethod === 'Cash' ? '' : txnId.trim(),
+    paymentAccountId: payAccount ? payAccount.id : null,
+    paymentAccountName: payAccount ? payAccount.name : '',
+    paymentStatus: paymentMethod === 'Cash' ? 'verified' : 'pending',
+    // v1.1.12: manual non-cash sale ke saath attach ki gayi screenshot
+    // (Owner Sales History mein dekh sakta hai — sirf record ke liye);
+    // JazzCash auto sale ka txn ref + customer mobile. CNIC ke digits
+    // sale record mein kabhi save nahi hote.
+    paymentScreenshot: paymentMethod === 'Cash' ? '' : (paymentScreenshot || ''),
+    jazzcash: jazzcashAuto ? { mode: 'auto', status: 'requested', txnRefNo: JazzCash.makeTxnRefNo('R-' + String(saleId).padStart(4, '0')), mobile: jazzcashMobile } : null,
     customerId: customer ? customer.id : null, customerName: customer ? customer.name : '',
     customerPhone: customer ? (customer.phone || '') : '',
     status: balance > 0 ? 'partial' : 'completed', returns: [],
@@ -630,6 +951,8 @@ function completeSaleInner(container) {
   if (!inserted.created) {
     notify('Ye sale pehle se record ho chuki hai — dobara add nahi hui (' + saleBillNo(inserted.sale) + ')', 'warning');
     cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
+    senderName = ''; senderNumber = ''; txnId = ''; paymentAccountId = '';
+    customerJazzMobile = ''; customerCnicLast6 = ''; paymentScreenshot = '';
     renderPos(container);
     showSaleDone(container, inserted.sale);
     return;
@@ -640,8 +963,14 @@ function completeSaleInner(container) {
     if (p) window.App.adjustStock(p, branchId, -it.qty, 'Sale', sale.billNo);
   });
   save();
-  notify('Sale kamyab — Bill ' + sale.billNo + ' (' + money(total) + ')', 'success');
+  // v1.1.12: JazzCash auto-verify — request bhej kar poll shuru karein.
+  // Sale pehle se Pending record ho chuki hai; JazzCash ka jawab
+  // aate hi (verified / fail / timeout) sale update ho jayegi.
+  if (jazzcashAuto) startJazzcashAuto(sale, { mobile: jazzcashMobile, cnicLast6: jazzcashCnicLast6 });
+  notify('Sale kamyab — Bill ' + sale.billNo + ' (' + money(total) + ')' + (sale.paymentStatus === 'pending' ? ' — Payment Pending (Owner verify karega)' : ''), 'success');
   cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
+  senderName = ''; senderNumber = ''; txnId = ''; paymentAccountId = '';
+  customerJazzMobile = ''; customerCnicLast6 = ''; paymentScreenshot = '';
   renderPos(container);
   showSaleDone(container, sale);
 }
@@ -649,6 +978,18 @@ function completeSaleInner(container) {
 function showSaleDone(container, sale) {
   const box = el('<div class="card" style="border:2px solid var(--accent)"><h2>Sale Complete — ' + esc(saleBillNo(sale)) + '</h2>' +
     '<p>Total: <b>' + money(saleTotal(sale)) + '</b> &nbsp;|&nbsp; Paid: ' + money(salePaid(sale)) + ' &nbsp;|&nbsp; Balance: <b>' + money(saleBalance(sale)) + '</b></p>' +
+    // v1.1.12: non-cash sale Pending hai — order tabhi confirm samjhein
+    // jab Owner verify kar de.
+    // v1.1.12 JazzCash auto-verify: sale-done box mein live status —
+    // request bhej di gayi / customer approve ka intezar / Verified.
+    // Verified hote hi ye line (event se) update ho jati hai.
+    (String(sale.paymentMethod || '') === 'JazzCash' && sale.jazzcash && String(sale.jazzcash.mode || '') === 'auto'
+      ? (String(sale.paymentStatus || '') === 'verified'
+          ? '<p id="jz-status-' + esc(String(sale.id)) + '"><b style="color:green">JazzCash Payment Verified ✓</b> — JazzCash ne confirm kiya' + (sale.jazzcash.ref ? ' (Ref: ' + esc(sale.jazzcash.ref) + ')' : '') + '</p>'
+          : '<p id="jz-status-' + esc(String(sale.id)) + '">JazzCash: request bhej di gayi — customer apne phone par approve karein…</p><p><button type="button" class="btn btn-sm" id="sd-jz-recheck">Status Dobara Check Karein</button></p>')
+      : (String(sale.paymentMethod || 'Cash') !== 'Cash' && String(sale.paymentStatus || '') === 'pending'
+          ? '<p style="color:#b45309"><b>Payment Pending</b> — ' + esc(sale.paymentAccountName || sale.paymentMethod) + ' | Sender: ' + esc(sale.senderName || '') + ' ' + esc(sale.senderNumber || '') + ' | Txn: ' + esc(sale.txnId || '') + '. Owner apne account mein check karke Verify karega, tabhi order confirm hoga.</p>'
+          : '')) +
     '<div class="btn-row">' +
     '<button type="button" class="btn btn-primary" id="sd-print">Print Bill</button>' +
     '<a class="btn btn-whatsapp" id="sd-wa" target="_blank" rel="noopener">WhatsApp Receipt</a>' +
@@ -662,6 +1003,8 @@ function showSaleDone(container, sale) {
   wa.href = phone ? 'https://wa.me/' + (phone.startsWith('92') ? phone : '92' + phone.replace(/^0/, '')) + '?text=' + text
                   : 'https://wa.me/?text=' + text;
   box.querySelector('#sd-close').addEventListener('click', () => box.remove());
+  const jzRecheck = box.querySelector('#sd-jz-recheck');
+  if (jzRecheck) jzRecheck.addEventListener('click', () => recheckJazzcash(sale));
   // Bill preview (v1.1.2): show the bill first, then print from the preview.
   showBillPreview(sale);
 }
@@ -719,6 +1062,10 @@ function renderSales(container) {
     const total = successfulSales.reduce((a, s) => a + DB.netSaleTotal(s), 0);
     const returnsTotal = sales.reduce((a, s) => a + DB.returnsRefund(s), 0);
     const returnsCount = sales.filter((s) => DB.returnsRefund(s) > 0).length;
+    // v1.1.12: Payment Pending — non-cash sales jo Owner ke Verify ka
+    // intezar kar rahi hain (is list mein, successful sales mein se).
+    const pendingSales = successfulSales.filter((s) => String(s.paymentMethod || 'Cash') !== 'Cash' && String(s.paymentStatus || '') === 'pending');
+    const pendingStat = '<div class="stat"><div class="stat-label">Payment Pending</div><div class="stat-value">' + pendingSales.length + '</div><div class="stat-sub">' + money(pendingSales.reduce((a, s) => a + DB.netSaleTotal(s), 0)) + ' — Owner verify karega</div></div>';
     // v1.1.8: profit stats next to the existing stats — same filtered
     // list (so they follow the same date selection), same v1.1.6 rules
     // via DB.productWise, so they match the Dashboard exactly for the
@@ -734,7 +1081,7 @@ function renderSales(container) {
         '<div class="stat"><div class="stat-label">Total Profit</div><div class="stat-value">' + money(pw.netProfit) + '</div><div class="stat-sub">sales − cost</div></div>';
       listWrap.appendChild(el('<div class="stat-grid"><div class="stat"><div class="stat-label">Total Sales</div><div class="stat-value">' + successfulSales.length + '</div><div class="stat-sub">' + sales.length + ' total record(s)</div></div>' +
         '<div class="stat"><div class="stat-label">Total Amount</div><div class="stat-value">' + money(total) + '</div><div class="stat-sub">successful sales, returns minus</div></div>' +
-        '<div class="stat"><div class="stat-label">Returns</div><div class="stat-value">' + money(returnsTotal) + '</div><div class="stat-sub">' + returnsCount + ' sale(s) returned</div></div>' + profitStats + '</div>'));
+        '<div class="stat"><div class="stat-label">Returns</div><div class="stat-value">' + money(returnsTotal) + '</div><div class="stat-sub">' + returnsCount + ' sale(s) returned</div></div>' + profitStats + pendingStat + '</div>'));
       if (pw.costZero) {
         listWrap.appendChild(el(profitBasis === 'franchise'
           ? '<p style="font-size:12px;color:#f59e0b;margin-top:8px">Note: jin products ki Cost Rs 0 hai, unki Franchise Price Owner ne abhi set nahi ki — Products &gt; Edit &gt; Franchise Price se set karwayein, warna cost 0 aur profit zyada dikhega.</p>'
@@ -743,7 +1090,7 @@ function renderSales(container) {
     } else {
       listWrap.appendChild(el('<div class="stat-grid"><div class="stat"><div class="stat-label">Total Sales</div><div class="stat-value">' + successfulSales.length + '</div><div class="stat-sub">' + sales.length + ' total record(s)</div></div>' +
         '<div class="stat"><div class="stat-label">Total Amount</div><div class="stat-value">' + money(total) + '</div><div class="stat-sub">successful sales, returns minus</div></div>' +
-        '<div class="stat"><div class="stat-label">Returns</div><div class="stat-value">' + money(returnsTotal) + '</div><div class="stat-sub">' + returnsCount + ' sale(s) returned</div></div></div>'));
+        '<div class="stat"><div class="stat-label">Returns</div><div class="stat-value">' + money(returnsTotal) + '</div><div class="stat-sub">' + returnsCount + ' sale(s) returned</div></div>' + pendingStat + '</div>'));
     }
     const card = el('<div class="card"><div class="table-wrap"><table><thead><tr><th>Bill</th><th>Date</th><th>Branch</th><th>Cashier</th><th>Items</th><th>Total</th><th>Returned</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div></div>');
     const tbody = card.querySelector('tbody');
@@ -755,10 +1102,16 @@ function renderSales(container) {
         : sale.status === 'partial-return' ? '<span class="badge badge-amber">Partial Return</span>'
         : sale.status === 'partial' ? '<span class="badge badge-teal">Partial / Credit</span>'
         : '<span class="badge badge-green">Completed</span>';
+      // v1.1.12: payment verification badge — non-cash sale ka status.
+      // JazzCash Auto sales par "JazzCash Auto" tag bhi dikhta hai.
+      const payBadge = String(sale.paymentMethod || 'Cash') !== 'Cash'
+        ? (String(sale.paymentStatus || '') === 'verified' ? ' <span class="badge badge-green">Payment Verified</span>' : ' <span class="badge badge-amber">Payment Pending</span>')
+          + (sale.jazzcash && String(sale.jazzcash.mode || '') === 'auto' ? ' <span class="badge badge-teal">JazzCash Auto</span>' : '')
+        : '';
       tr.innerHTML = '<td><b>' + esc(saleBillNo(sale)) + '</b></td><td>' + esc(fmtDate(saleDate(sale))) + '</td>' +
         '<td>' + esc(sale.branchName || window.App.branchName(sale.branchId)) + '</td><td>' + esc(sale.cashier || '') + '</td>' +
         '<td>' + itemsCount + '</td><td>' + money(DB.netSaleTotal(sale)) + '</td><td>' + (DB.returnsRefund(sale) ? money(DB.returnsRefund(sale)) : '—') + '</td><td>' + money(salePaid(sale)) + '</td>' +
-        '<td>' + money(saleBalance(sale)) + '</td><td>' + statusBadge + '</td><td></td>';
+        '<td>' + money(saleBalance(sale)) + '</td><td>' + statusBadge + payBadge + '</td><td></td>';
       const td = tr.lastElementChild;
       const btnRow = el('<div class="btn-row"></div>');
       const details = el('<button type="button" class="btn btn-sm">Details</button>');
@@ -771,6 +1124,48 @@ function renderSales(container) {
         const ret = el('<button type="button" class="btn btn-sm">Return</button>');
         ret.addEventListener('click', () => openReturnForm(container, sale));
         btnRow.appendChild(ret);
+      }
+      // v1.1.12: Payment Verify — SIRF Owner. Salesman/township apni
+      // pending sale bhi verify nahi kar sakta (Library gap fix).
+      if (String(sale.paymentMethod || 'Cash') !== 'Cash' && String(sale.paymentStatus || '') === 'pending' &&
+          sale.status !== 'cancelled' && window.App.user && window.App.user.role === 'Owner') {
+        const verify = el('<button type="button" class="btn btn-sm btn-primary">Payment Verified Karein</button>');
+        verify.addEventListener('click', async () => {
+          // JazzCash auto sale: sender/txn khaali hote hain — JazzCash
+          // mobile + txn ref dikhayein.
+          const verifyDetail = sale.jazzcash && String(sale.jazzcash.mode || '') === 'auto'
+            ? 'JazzCash Auto — customer mobile ' + esc(sale.jazzcash.mobile || '') + ', JazzCash Txn Ref ' + esc(sale.jazzcash.txnRefNo || '') + (sale.jazzcash.failReason ? ', aakhri jawab: ' + esc(sale.jazzcash.failReason) : '') + '. Apne JazzCash account mein payment check karke verify karein.'
+            : 'Sender: ' + esc(sale.senderName || '') + ' ' + esc(sale.senderNumber || '') + ', Txn: ' + esc(sale.txnId || '') + '.';
+          const ok = await window.App.confirmDialog('Payment Verify Karein?', 'Bill ' + saleBillNo(sale) + ' — apne ' + esc(sale.paymentAccountName || sale.paymentMethod) + ' account mein payment check karke verify karein. ' + verifyDetail);
+          if (!ok) return;
+          const res = window.App.verifyPayment ? window.App.verifyPayment(sale.id) : { ok: false };
+          if (res && res.ok) renderSales(container);
+        });
+        btnRow.appendChild(verify);
+      }
+      // v1.1.12: JazzCash auto pending sale — Owner JazzCash se dobara
+      // check kar sakta hai (customer kehta hai approve kar diya).
+      if (sale.jazzcash && String(sale.jazzcash.mode || '') === 'auto' && String(sale.paymentStatus || '') === 'pending' &&
+          sale.status !== 'cancelled' && window.App.user && window.App.user.role === 'Owner') {
+        const recheck = el('<button type="button" class="btn btn-sm">JazzCash Dobara Check</button>');
+        recheck.addEventListener('click', async () => { await recheckJazzcash(sale); renderSales(container); });
+        btnRow.appendChild(recheck);
+      }
+      // v1.1.12: payment screenshot — SIRF Owner dekh sakta hai. Sirf
+      // record ke liye hai; screenshot proof nahi hota (fake ho sakta
+      // hai) — verify sirf apne account se karein.
+      if (sale.paymentScreenshot && window.App.user && window.App.user.role === 'Owner') {
+        const shot = el('<button type="button" class="btn btn-sm">Screenshot Dekhein</button>');
+        shot.addEventListener('click', () => {
+          const box = el('<div class="card" style="border:2px solid var(--accent);margin-bottom:12px"><h3>Payment Screenshot — ' + esc(saleBillNo(sale)) + '</h3>' +
+            '<p class="muted" style="font-size:12px">Sirf record ke liye — screenshot proof nahi hota (fake ho sakta hai). Verify sirf apne ' + esc(sale.paymentAccountName || sale.paymentMethod) + ' account se karein.</p>' +
+            '<img src="' + esc(sale.paymentScreenshot) + '" alt="Payment screenshot" style="max-width:100%;border:1px solid #ccc;border-radius:6px">' +
+            '<div class="btn-row"><button type="button" class="btn btn-ghost" id="shot-close">Band Karein</button></div></div>');
+          listWrap.prepend(box);
+          box.querySelector('#shot-close').addEventListener('click', () => box.remove());
+          box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        btnRow.appendChild(shot);
       }
       if (sale.status !== 'cancelled' && window.App.can('sale-cancel')) {
         const cancel = el('<button type="button" class="btn btn-sm btn-danger">Cancel Sale</button>');
@@ -810,7 +1205,16 @@ function cancelSale(sale) {
 function openReturnForm(container, sale) {
   const existing = document.getElementById('return-form-box');
   if (existing) existing.remove();
-  const box = el('<div class="card return-form" id="return-form-box"><h3>Return — Bill ' + esc(saleBillNo(sale)) + '</h3></div>');
+  // v1.1.12: return window — sale purani ho to return nahi (default
+  // 7 din, Owner Settings mein badal sakta hai).
+  const winDays = DB.returnWindowDays ? DB.returnWindowDays() : 7;
+  const saleTime = new Date(saleDate(sale)).getTime();
+  if (saleTime && Date.now() - saleTime > winDays * 24 * 60 * 60 * 1000) {
+    notify('Return window khatam — ye sale ' + winDays + ' din se zyada purani hai', 'error');
+    return;
+  }
+  const box = el('<div class="card return-form" id="return-form-box"><h3>Return — Bill ' + esc(saleBillNo(sale)) + '</h3>' +
+    '<p>' + esc(sale.customerName || 'Walk-in Customer') + (sale.customerPhone ? ' — ' + esc(sale.customerPhone) : '') + ' | Payment: ' + esc(sale.paymentMethod || 'Cash') + '</p></div>');
   const rows = el('<div></div>');
   const inputs = {};
   (sale.items || []).forEach((line) => {
@@ -827,6 +1231,12 @@ function openReturnForm(container, sale) {
     return;
   }
   box.appendChild(rows);
+  // v1.1.12: reason lazmi hai. Refund usi payment method se hoga;
+  // delivery charges kabhi refund nahi hote.
+  const reasonWrap = el('<div style="margin-top:10px"><label>Return ki Wajah (Reason) — lazmi</label>' +
+    '<input class="input" type="text" id="ret-reason" placeholder="Masalan: size theek nahi, khushboo pasand nahi aayi" maxlength="300"></div>');
+  box.appendChild(reasonWrap);
+  box.appendChild(el('<p class="muted">Refund usi payment method se hoga (' + esc(sale.paymentMethod || 'Cash') + '). Delivery Charges refund nahi hote.</p>'));
   const actions = el('<div class="form-actions"><button type="button" class="btn btn-primary" id="ret-submit">Return Process Karein</button>' +
     '<button type="button" class="btn btn-ghost" id="ret-close">Band Karein</button></div>');
   box.appendChild(actions);
@@ -834,9 +1244,11 @@ function openReturnForm(container, sale) {
   actions.querySelector('#ret-submit').addEventListener('click', async () => {
     const items = Object.keys(inputs).map((pid) => ({ productId: pid, qty: Number(inputs[pid].value) || 0 })).filter((x) => x.qty > 0);
     if (items.length === 0) { notify('Kam az kam aik item ki quantity dalein', 'warning'); return; }
-    const ok = await window.App.confirmDialog('Return Confirm Karein?', 'Selected items ka stock wapas aayega aur refund record hoga.');
+    const reason = box.querySelector('#ret-reason').value.trim();
+    if (!reason) { notify('Return ki wajah lazmi hai', 'warning'); return; }
+    const ok = await window.App.confirmDialog('Return Confirm Karein?', 'Selected items ka stock wapas aayega aur refund (' + esc(sale.paymentMethod || 'Cash') + ') record hoga.');
     if (!ok) return;
-    const result = processReturn(sale, items);
+    const result = processReturn(sale, items, sale.paymentMethod, reason);
     if (!result) { notify('Return process nahi ho saka', 'error'); return; }
     notify('Return kamyab — Refund ' + money(result.refund), 'success');
     box.remove();

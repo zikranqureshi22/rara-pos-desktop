@@ -99,6 +99,62 @@
       '<table class="tbl"><thead><tr><th>Section</th><th>Duplicate</th><th>Records</th></tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
   }
 
+  // v1.1.12: Payment Receiving Accounts — Owner ke apne JazzCash /
+  // Easypaisa / Card / Bank accounts. List KHAALI se start hoti hai.
+  // Non-cash sale tabhi hogi jab us method ka account yahan add ho —
+  // sale par sender number + Transaction ID bhi lazmi hain, aur sale
+  // Pending rehti hai jab tak Owner apne account mein check karke
+  // Verify na kare (screenshot proof nahi). Sirf Owner add/delete
+  // kar sakta hai (ye screen hi Owner-only hai).
+  function paymentAccountsCardHtml() {
+    var st2 = S();
+    var accs = (st2.settings && st2.settings.paymentAccounts) || [];
+    var rows = accs.map(function (a) {
+      return '<tr><td>' + esc(a.method || '') + '</td><td>' + esc(a.name || '') + '</td><td>' + esc(a.number || '') + '</td>' +
+        '<td><button type="button" class="btn btn-sm btn-danger" data-del-acc="' + esc(a.id) + '">Delete</button></td></tr>';
+    }).join('');
+    return '<div class="card" style="margin-top:12px"><h3>Payment Receiving Accounts</h3>' +
+      '<p style="font-size:13px">Apne woh accounts yahan add karein jin mein customer ki payment aati hai. Non-cash sale (JazzCash / Easypaisa / Card / Bank) par isi account ka naam sale par dikhega aur Owner usi account mein payment check karke Verify karega.</p>' +
+      (accs.length
+        ? '<table class="tbl"><thead><tr><th>Method</th><th>Account Naam</th><th>Account Number</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
+        : '<p style="color:#b45309"><b>Abhi koi account add nahi hai</b> — us ke baghair JazzCash / Easypaisa / Bank / Card ki sale nahi hogi.</p>') +
+      '<div class="form-row" style="margin-top:10px">' +
+      '<label>Method <select id="pa-method"><option>JazzCash</option><option>Easypaisa</option><option>Card</option><option>Bank</option></select></label>' +
+      '<label>Account Naam * <input id="pa-name" type="text" maxlength="80" placeholder="Masalan: RARA JazzCash"></label>' +
+      '<label>Account Number * <input id="pa-number" type="text" maxlength="60" placeholder="Masalan: 0336 8347648"></label></div>' +
+      '<button type="button" class="btn btn-primary" id="pa-add">Account Add Karein</button></div>';
+  }
+
+  // v1.1.12: JazzCash merchant auto-verification — Owner ke JazzCash
+  // Merchant credentials (Merchant ID / Password / Integrity Salt).
+  // Screenshot proof nahi hota (fake ho sakta hai), is liye JazzCash
+  // khud confirm karta hai: POS customer ke JazzCash number par
+  // payment request bhejta hai, customer apne phone par MPIN se
+  // approve karta hai, POS JazzCash se poochh kar foran Verified tick
+  // lagata hai. Credentials sirf is laptop par save hote hain
+  // (<userData>/jazzcash-credentials.json — data file mein NAHI, is
+  // liye backup export mein kabhi nahi aate), password/salt kabhi
+  // poori nazar nahi aate, aur sirf JazzCash ke official servers ko
+  // bheje jate hain. Ye aap ke JazzCash wallet ka PIN ya account
+  // password NAHI hain — inse aap ke wallet se paise nahi nikalte;
+  // paise sirf tab move hote hain jab CUSTOMER apne phone par khud
+  // approve kare. Pehle Sandbox par test karein, phir Live par jayein.
+  function jazzcashCardHtml() {
+    return '<div class="card" style="margin-top:12px"><h3>JazzCash Auto Verify — Merchant Account</h3>' +
+      '<p style="font-size:13px">JazzCash khud payment confirm karega — counter ko Owner ko call karne ki zaroorat nahi, aur screenshot ki zaroorat nahi (fake ho sakta hai). Sale par customer ka JazzCash number aur CNIC ke aakhri 6 digits dalein — POS request bhejega, customer apne phone par approve karega, aur JazzCash ke jawab par foran Verified tick lag jayega.</p>' +
+      '<p id="jz-status-line" style="font-size:13px">Status: <b>check ho raha hai…</b></p>' +
+      '<div class="form-row">' +
+      '<label>Merchant ID * <input id="jz-merchant-id" type="text" maxlength="60" autocomplete="off" placeholder="Masalan: MC12345"></label>' +
+      '<label>Merchant Password * <input id="jz-password" type="password" maxlength="120" autocomplete="off" placeholder="Merchant portal password"></label></div>' +
+      '<div class="form-row">' +
+      '<label>Integrity Salt * <input id="jz-salt" type="password" maxlength="200" autocomplete="off" placeholder="Integrity Salt"></label>' +
+      '<label>Environment <select id="jz-env"><option value="sandbox">Sandbox (test)</option><option value="live">Live (asal payment)</option></select></label></div>' +
+      '<button type="button" class="btn btn-primary" id="jz-save">JazzCash Save Karein</button> ' +
+      '<button type="button" class="btn" id="jz-test">Connection Test Karein</button> ' +
+      '<button type="button" class="btn btn-danger" id="jz-clear">Credentials Hatayein</button>' +
+      '<p style="font-size:12px;opacity:.75">Credentials kahan se milenge: JazzCash merchant portal (merchant account) — wahan se Merchant ID, Password aur Integrity Salt copy karein aur yahan dalein. Ye aap ke JazzCash wallet ka PIN ya account password NAHI hain. Credentials sirf is laptop par save hote hain — backup export mein nahi aate, aur kahin aur nahi bheje jate. Pehle Sandbox par test karein (koi asal payment nahi hogi), phir Live par jayein.</p></div>';
+  }
+
   Screens.settings = function render(containerEl) {
     if (!isOwner()) {
       containerEl.innerHTML = '<div class="card"><h2>Access denied</h2><p>Only the Owner can change settings.</p><button class="btn" id="st-back">Back to Dashboard</button></div>';
@@ -120,11 +176,14 @@
       '<label>Default Branch <select id="st-branch">' + (st.branches || []).map(function (b) { return '<option value="' + esc(b.id) + '"' + (String(b.id) === String(settings.defaultBranchId) ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join('') + '</select></label>' +
       '<label>Session Timeout (minutes) <input type="number" id="st-timeout" min="5" max="120" step="1" value="' + esc(settings.sessionTimeoutMinutes != null ? settings.sessionTimeoutMinutes : 15) + '"></label>' +
       '<label><input type="checkbox" id="st-neg" ' + (settings.allowNegativeStock ? 'checked' : '') + '> Allow negative stock</label></div>' +
+      '<div class="form-row"><label>Return Window (din) <input type="number" id="st-retwin" min="1" max="365" step="1" value="' + esc(settings.returnWindowDays != null ? settings.returnWindowDays : 7) + '"></label>' +
+      '<label>Owner WhatsApp — Shift Report <input id="st-wa" type="tel" placeholder="0336 8347648" value="' + esc(settings.reportWhatsApp || '03368347648') + '"></label></div>' +
+      '<p style="font-size:12px;opacity:.75">Return Window: sale ke baad itne din tak return hoga (default 7 din). Owner WhatsApp: Shift Closing Report (Daily Report) ki PDF/WhatsApp share is number par jayegi.</p>' +
       '<div style="margin-top:10px"><label style="margin:0"><input type="checkbox" id="st-live-bg" ' + (settings.liveBackground !== false ? 'checked' : '') + '> Live Background (video) — Dark theme me background video chalaye</label></div>' +
       '<p style="font-size:12px;opacity:.75">Session Timeout: itne minute tak koi activity na ho to app lock ho jayega aur PIN dobara mangega (data aur branch waisi ki waisi rehti hai). 1 minute pehle warning notice aata hai.</p>' +
       '<p style="font-size:12px;opacity:.75">Live Background: ON ho to Dark theme me video background chalta hai; OFF ho to plain dark background rehta hai aur video pause ho jata hai. Light theme me video kabhi nahi chalta.</p>' +
       '<button class="btn btn-primary" id="st-save-defaults">Save Defaults</button></div>' +
-      backupCardHtml() + printerCardHtml() + updatesCardHtml() + dataCheckHtml();
+      paymentAccountsCardHtml() + jazzcashCardHtml() + backupCardHtml() + printerCardHtml() + updatesCardHtml() + dataCheckHtml();
 
     containerEl.querySelector('#st-save-business').addEventListener('click', function () {
       var name = val('st-name', containerEl).trim();
@@ -140,18 +199,113 @@
       if (isNaN(lowVal) || lowVal < 0) { notify('Low-stock threshold must be 0 or more.', 'error'); return; }
       var timeoutVal = parseInt(val('st-timeout', containerEl), 10);
       if (isNaN(timeoutVal) || timeoutVal < 5 || timeoutVal > 120) { notify('Session timeout 5 se 120 minute ke darmiyan hona chahiye.', 'error'); return; }
+      // v1.1.12: Return window (1–365 din) + Owner WhatsApp number.
+      var retWin = parseInt(val('st-retwin', containerEl), 10);
+      if (isNaN(retWin) || retWin < 1 || retWin > 365) { notify('Return window 1 se 365 din ke darmiyan hona chahiye.', 'error'); return; }
+      var waNum = val('st-wa', containerEl).replace(/[^0-9]/g, '');
+      if (waNum.length < 10 || waNum.length > 13) { notify('Owner WhatsApp number theek nahi hai (10–13 digits).', 'error'); return; }
       st.settings = st.settings || {};
       st.settings.lowStockThreshold = lowVal;
       st.settings.lowStockDefault = lowVal;
       st.settings.defaultBranchId = branchIdOf(val('st-branch', containerEl)) || settings.defaultBranchId;
       st.settings.allowNegativeStock = !!containerEl.querySelector('#st-neg').checked;
       st.settings.sessionTimeoutMinutes = timeoutVal;
+      st.settings.returnWindowDays = retWin;
+      st.settings.reportWhatsApp = waNum;
       st.settings.liveBackground = !!containerEl.querySelector('#st-live-bg').checked;
       save(); notify('Defaults saved.', 'success');
       // The new timeout applies from the next login / activity reset.
       try { if (window.App && App.resetIdleTimer) App.resetIdleTimer(); } catch (e) { /* ignore */ }
       try { if (window.App && App.applyLiveBackground) App.applyLiveBackground(); } catch (e) { /* ignore */ }
     });
+    // v1.1.12: Payment Receiving Accounts — add / delete (Owner only).
+    containerEl.querySelector('#pa-add').addEventListener('click', function () {
+      var method = val('pa-method', containerEl);
+      var name = val('pa-name', containerEl).trim();
+      var number = val('pa-number', containerEl).trim();
+      if (!name) { notify('Account Naam lazmi hai.', 'error'); return; }
+      if (!number) { notify('Account Number lazmi hai.', 'error'); return; }
+      st.settings = st.settings || {};
+      st.settings.paymentAccounts = st.settings.paymentAccounts || [];
+      st.settings.paymentAccounts.push({ id: 'acc_' + Date.now().toString(36), method: method, name: name, number: number });
+      save(); notify(method + ' account add ho gaya — ' + name, 'success');
+      Screens.settings(containerEl);
+    });
+    containerEl.querySelectorAll('[data-del-acc]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var id = btn.getAttribute('data-del-acc');
+        var acc = ((st.settings && st.settings.paymentAccounts) || []).find(function (a) { return String(a.id) === String(id); });
+        var ok = await App.confirmDialog('Account Delete Karein?', acc ? ('Ye account delete hoga: ' + acc.method + ' — ' + acc.name + ' (' + (acc.number || '') + ').') : 'Ye account delete hoga.');
+        if (!ok) return;
+        st.settings.paymentAccounts = (st.settings.paymentAccounts || []).filter(function (a) { return String(a.id) !== String(id); });
+        save(); notify('Account delete ho gaya.', 'success');
+        Screens.settings(containerEl);
+      });
+    });
+    // v1.1.12: JazzCash merchant credentials — Save / Clear / Test.
+    // Password aur Salt kabhi wapas display nahi hote (input khaali
+    // rehta hai; status line sirf masked Merchant ID dikhati hai).
+    // Credentials main process mein <userData>/jazzcash-credentials.json
+    // mein save hote hain — data file / backup export mein NAHI.
+    (function wireJazzcash() {
+      var ipc = null;
+      try { ipc = require('electron').ipcRenderer; } catch (e) { ipc = null; }
+      var statusEl = containerEl.querySelector('#jz-status-line');
+      var envSel = containerEl.querySelector('#jz-env');
+      function showStatus(state) {
+        if (!statusEl) return;
+        if (!state) { statusEl.innerHTML = 'Status: <b>check nahi ho saka</b>'; return; }
+        if (state.configured) {
+          statusEl.innerHTML = 'Status: <b>Saved hai</b> — Merchant ID ' + esc(state.merchantIdMasked || '') + ' (' + esc(state.env === 'live' ? 'Live' : 'Sandbox') + ')';
+          if (envSel) envSel.value = state.env === 'live' ? 'live' : 'sandbox';
+        } else {
+          statusEl.innerHTML = 'Status: <b>Abhi save nahi hai</b> — JazzCash auto verify band hai, manual verify chalega';
+        }
+      }
+      async function refreshState() {
+        if (!ipc) { showStatus(null); return; }
+        try { showStatus(await ipc.invoke('jazzcash-get-state')); }
+        catch (e) { showStatus(null); }
+      }
+      refreshState();
+      var saveBtn = containerEl.querySelector('#jz-save');
+      if (saveBtn) saveBtn.addEventListener('click', async function () {
+        if (!ipc) { notify('Masla: JazzCash save nahi ho saka', 'error'); return; }
+        var mid = val('jz-merchant-id', containerEl).trim();
+        var pw = val('jz-password', containerEl);
+        var salt = val('jz-salt', containerEl);
+        var env = val('jz-env', containerEl) === 'live' ? 'live' : 'sandbox';
+        if (!mid || !pw || !salt) { notify('Merchant ID, Password aur Integrity Salt — teeno lazmi hain', 'error'); return; }
+        try {
+          var res = await ipc.invoke('jazzcash-save-creds', { merchantId: mid, password: pw, salt: salt, env: env });
+          if (res && res.ok) {
+            notify('JazzCash credentials save ho gaye (' + (env === 'live' ? 'Live' : 'Sandbox') + ') — pehle Connection Test karein', 'success');
+            Screens.settings(containerEl);
+          } else { notify('Masla: ' + ((res && res.error) || 'save nahi ho sake'), 'error'); }
+        } catch (e) { notify('Masla: JazzCash save nahi ho sake', 'error'); }
+      });
+      var testBtn = containerEl.querySelector('#jz-test');
+      if (testBtn) testBtn.addEventListener('click', async function () {
+        if (!ipc) { notify('Masla: Test nahi ho saka', 'error'); return; }
+        notify('JazzCash connection test ho raha hai…', 'info');
+        try {
+          var res = await ipc.invoke('jazzcash-test');
+          if (res && res.ok) notify(res.message || 'JazzCash se rabta ho gaya', 'success');
+          else notify('Masla: ' + ((res && res.message) || 'test nahi ho saka'), 'error');
+        } catch (e) { notify('Masla: JazzCash test nahi ho saka — internet check karein', 'error'); }
+      });
+      var clearBtn = containerEl.querySelector('#jz-clear');
+      if (clearBtn) clearBtn.addEventListener('click', async function () {
+        var ok = await confirmDlg('JazzCash Credentials Hatayein?', 'Merchant ID, Password aur Integrity Salt is laptop se delete ho jayenge. Auto verify band ho jayega — manual verify chalega.');
+        if (!ok) return;
+        if (!ipc) { notify('Masla: Credentials hataye nahi ja sake', 'error'); return; }
+        try {
+          var res = await ipc.invoke('jazzcash-clear-creds');
+          if (res && res.ok) { notify('JazzCash credentials hata diye gaye', 'success'); Screens.settings(containerEl); }
+          else notify('Masla: Credentials hataye nahi ja sake', 'error');
+        } catch (e) { notify('Masla: Credentials hataye nahi ja sake', 'error'); }
+      });
+    })();
     // Live Background toggle applies immediately (no need to press Save).
     containerEl.querySelector('#st-live-bg').addEventListener('change', function () {
       var on = !!containerEl.querySelector('#st-live-bg').checked;

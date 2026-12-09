@@ -71,6 +71,11 @@ function ensureState() {
   if (!Array.isArray(s.sales)) s.sales = [];
   if (!Array.isArray(s.stockMovements)) s.stockMovements = [];
   if (!Array.isArray(s.transfers)) s.transfers = [];
+  // v1.1.12: shifts + payment accounts (older data files).
+  if (!Array.isArray(s.shifts)) s.shifts = [];
+  if (!s.settings.paymentAccounts || !Array.isArray(s.settings.paymentAccounts)) s.settings.paymentAccounts = [];
+  if (s.settings.returnWindowDays == null) s.settings.returnWindowDays = 7;
+  if (!s.settings.reportWhatsApp) s.settings.reportWhatsApp = '03368347648';
   if (!Array.isArray(s.purchases)) s.purchases = [];
   if (!Array.isArray(s.suppliers)) s.suppliers = [];
   if (!Array.isArray(s.expenses)) s.expenses = [];
@@ -119,6 +124,12 @@ const NAV = [
   { id: 'products', label: 'Products', action: 'products' },
   { id: 'stock', label: 'Stock', action: 'stock' },
   { id: 'sales', label: 'Sales History', action: 'sales' },
+  // v1.1.12: Shift (Start/Close Shift, Shift History) + Returns list.
+  // Same permission as Sale/Return — every role that can sell can run
+  // a shift and process returns; payment verification stays Owner-only
+  // (enforced at the Verify button, not in the nav).
+  { id: 'shift', label: 'Shift', action: 'shift' },
+  { id: 'returns', label: 'Returns', action: 'return' },
   { id: 'purchases', label: 'Purchases', action: 'purchases' },
   { id: 'customers', label: 'Customers', action: 'customers' },
   { id: 'suppliers', label: 'Suppliers', action: 'suppliers' },
@@ -426,11 +437,11 @@ const App = {
     if (OWNER_ONLY.indexOf(action) !== -1) return false;
     if (role === 'Manager') {
       return ['dashboard', 'sale', 'return', 'products', 'stock', 'sales',
-              'customers', 'expenses', 'cash'].indexOf(action) !== -1;
+              'customers', 'expenses', 'cash', 'shift'].indexOf(action) !== -1;
     }
     if (role === 'Cashier') {
       // Cashier: sale + return + own stock only (plus own sales history).
-      return ['sale', 'return', 'stock', 'sales'].indexOf(action) !== -1;
+      return ['sale', 'return', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
     }
     if (role === 'Franchise') {
       // Franchise (v1.1.3): own branch only — sell, view own-branch stock,
@@ -439,7 +450,7 @@ const App = {
       // dashboard (all branches), no customers/cash screens (cross-branch
       // data), and no suppliers, users/logins, Settings or price changes
       // (those stay OWNER_ONLY / Owner-or-Manager in their screens).
-      return ['franchise-dashboard', 'sale', 'return', 'products', 'stock', 'sales'].indexOf(action) !== -1;
+      return ['franchise-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
     }
     if (role === 'Salesman') {
       // Salesman (v1.1.5): RARA Outlet only — own salesman dashboard,
@@ -449,7 +460,7 @@ const App = {
       // Stock screens show this role no cost columns). No suppliers,
       // purchases, expenses, customers, employees, cash register,
       // branches, logins, reports or settings.
-      return ['salesman-dashboard', 'sale', 'return', 'products', 'stock', 'sales'].indexOf(action) !== -1;
+      return ['salesman-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
     }
     return false;
   },

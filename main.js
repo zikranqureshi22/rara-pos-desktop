@@ -1,7 +1,7 @@
 // RARA POS — Electron main process.
 // Local-only offline desktop app. No remote content is ever loaded:
 // the window only loads the bundled local index.html.
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -20,6 +20,9 @@ const UPDATE_OWNER = 'zikranqureshi22';
 const UPDATE_REPO = 'rara-pos-desktop';
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { autoUpdater = null; }
+// JazzCash merchant auto-verification (v1.1.12): pure module, no DOM.
+let JazzCash = null;
+try { JazzCash = require('./src/jazzcash.js'); } catch (e) { JazzCash = null; }
 let mainWin = null;
 let updateStateCache = { autoCheck: true, lastCheck: null, status: 'idle', downloadedVersion: null };
 let lastProgressBucket = -1;
@@ -170,6 +173,138 @@ function setupAutoUpdater() {
 }
 
 // ---------------------------------------------------------------------------
+// JazzCash merchant auto-verification (v1.1.12).
+// The merchant credentials (Merchant ID, Password, Integrity Salt) live
+// ONLY here, in <userData>/jazzcash-credentials.json — never in the
+// data file (so a JSON backup export cannot leak them), never in a log,
+// never in an event. The renderer only ever receives a safe state
+// (configured? environment? masked merchant id) and sends payment
+// parameters (amount, customer mobile, CNIC last 6, txn ref); the
+// signing and the JazzCash API calls happen HERE, in main. These are
+// NOT the Owner's JazzCash wallet PIN or account password — money only
+// moves when the CUSTOMER approves on their own phone with their MPIN.
+// ---------------------------------------------------------------------------
+function jazzcashCredsPath() { return path.join(app.getPath('userData'), 'jazzcash-credentials.json'); }
+function readJazzcashCreds() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(jazzcashCredsPath(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    const merchantId = typeof parsed.merchantId === 'string' ? parsed.merchantId.trim() : '';
+    const password = typeof parsed.password === 'string' ? parsed.password : '';
+    const salt = typeof parsed.salt === 'string' ? parsed.salt : '';
+    const env = parsed.env === 'live' ? 'live' : 'sandbox';
+    if (!merchantId || !password || !salt) return null;
+    return { merchantId, password, salt, env };
+  } catch (e) { return null; }
+}
+function writeJazzcashCreds(creds) {
+  fs.writeFileSync(jazzcashCredsPath(), JSON.stringify({
+    merchantId: String(creds.merchantId).trim(),
+    password: String(creds.password),
+    salt: String(creds.salt),
+    env: creds.env === 'live' ? 'live' : 'sandbox'
+  }), 'utf8');
+}
+function clearJazzcashCreds() {
+  try { fs.unlinkSync(jazzcashCredsPath()); } catch (e) { /* already gone */ }
+}
+function sendJazzcashEvent(evt) {
+  // evt carries only a type + safe fields (saleId, txnRefNo, ref,
+  // message) — credentials are never put in an event.
+  try { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('jazzcash-event', evt); } catch (e) { /* ignore */ }
+}
+// One active JazzCash payment flow per sale (saleId -> { cancelled }).
+const jazzcashActive = new Map();
+function setupJazzcashIpc() {
+  if (!JazzCash) return;
+  ipcMain.handle('jazzcash-get-state', () => {
+    const creds = readJazzcashCreds();
+    return JazzCash.safeCredsState(creds);
+  });
+  ipcMain.handle('jazzcash-save-creds', (_e, payload) => {
+    try {
+      const p = payload || {};
+      const merchantId = typeof p.merchantId === 'string' ? p.merchantId.trim() : '';
+      const password = typeof p.password === 'string' ? p.password : '';
+      const salt = typeof p.salt === 'string' ? p.salt : '';
+      const env = p.env === 'live' ? 'live' : 'sandbox';
+      if (!merchantId) return { ok: false, error: 'Merchant ID lazmi hai' };
+      if (!password) return { ok: false, error: 'Merchant Password lazmi hai' };
+      if (!salt) return { ok: false, error: 'Integrity Salt lazmi hai' };
+      writeJazzcashCreds({ merchantId, password, salt, env });
+      return { ok: true, state: JazzCash.safeCredsState(readJazzcashCreds()) };
+    } catch (e) { return { ok: false, error: 'Credentials save nahi ho sake' }; }
+  });
+  ipcMain.handle('jazzcash-clear-creds', () => {
+    try { clearJazzcashCreds(); return { ok: true }; } catch (e) { return { ok: false, error: 'Credentials hataye nahi ja sake' }; }
+  });
+  // Harmless connection test (inquiry only — never moves money).
+  ipcMain.handle('jazzcash-test', async () => {
+    const creds = readJazzcashCreds();
+    if (!creds) return { ok: false, message: 'Pehle JazzCash Merchant credentials save karein' };
+    try { return await JazzCash.testConnection(creds); }
+    catch (e) { return { ok: false, reachable: false, authOk: false, message: 'JazzCash se rabta nahi ho saka — internet check karein' }; }
+  });
+  // One-shot status re-check for a sale (salesman "Dobara Check Karein").
+  ipcMain.handle('jazzcash-inquire', async (_e, payload) => {
+    const creds = readJazzcashCreds();
+    if (!creds) return { ok: false, message: 'JazzCash credentials save nahi hain' };
+    const txnRefNo = String((payload && payload.txnRefNo) || '').trim();
+    if (!txnRefNo) return { ok: false, message: 'Transaction reference nahi mila' };
+    try {
+      const resp = await JazzCash.inquireTransaction(creds, txnRefNo);
+      const hashOk = JazzCash.verifyResponseHash(resp, creds.salt);
+      const c = JazzCash.classifyInquiry(resp, hashOk);
+      return { ok: true, status: c.status, code: c.code, message: c.message, ref: JazzCash.retrievalRef(resp) };
+    } catch (e) {
+      return { ok: false, message: 'JazzCash se rabta nahi ho saka — internet check karein' };
+    }
+  });
+  // Start the auto-verify flow for a sale. Long-running (up to ~3
+  // min); progress arrives as 'jazzcash-event' messages. The renderer
+  // owns the sale record — main only talks to JazzCash and reports.
+  ipcMain.on('jazzcash-start', (_e, payload) => {
+    const p = payload || {};
+    const saleId = String(p.saleId || '');
+    const txnRefNo = String(p.txnRefNo || '').trim();
+    const mobile = JazzCash.normalizeMobile(p.mobile || '');
+    const cnic = JazzCash.validateCnicLast6(p.cnicLast6 || '');
+    const amountPaisa = Math.round(Number(p.amountPaisa) || 0);
+    if (!saleId || !txnRefNo || !mobile.ok || !cnic.ok || amountPaisa <= 0) {
+      sendJazzcashEvent({ type: 'failed', saleId, txnRefNo, status: 'failed', message: 'JazzCash request ke liye number ya CNIC theek nahi hai' });
+      return;
+    }
+    const creds = readJazzcashCreds();
+    if (!creds) {
+      sendJazzcashEvent({ type: 'failed', saleId, txnRefNo, status: 'failed', message: 'JazzCash credentials save nahi hain — Settings mein add karein' });
+      return;
+    }
+    if (jazzcashActive.has(saleId)) return; // already running for this sale
+    const job = { cancelled: false };
+    jazzcashActive.set(saleId, job);
+    const params = {
+      txnRefNo: txnRefNo,
+      amountPaisa: amountPaisa,
+      mobileNumber: mobile.value,
+      cnicLast6: cnic.value,
+      billRef: String(p.billNo || txnRefNo),
+      description: 'RARA POS Bill ' + String(p.billNo || txnRefNo),
+      subMerchantName: 'RARA'
+    };
+    JazzCash.runJazzcashPayment(creds, params, {
+      emit: (ev) => { sendJazzcashEvent(Object.assign({ saleId: saleId, txnRefNo: txnRefNo }, ev)); },
+      isCancelled: () => job.cancelled || !mainWin || mainWin.isDestroyed()
+    }).catch(() => {
+      sendJazzcashEvent({ type: 'failed', saleId, txnRefNo, status: 'failed', message: 'JazzCash se rabta nahi ho saka — internet check karein' });
+    }).finally(() => { jazzcashActive.delete(saleId); });
+  });
+  ipcMain.on('jazzcash-cancel', (_e, payload) => {
+    const job = jazzcashActive.get(String((payload && payload.saleId) || ''));
+    if (job) job.cancelled = true;
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Thermal receipt printing (v1.1.2): the printed receipt must be exactly one
 // page whose length matches the bill content. CSS alone cannot do that
 // (measured: @page size:80mm auto is invalid in Blink, and a square 80mm
@@ -184,6 +319,64 @@ ipcMain.handle('printer-list', async () => {
     const printers = await mainWin.webContents.getPrintersAsync();
     return (printers || []).map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }));
   } catch (e) { return []; }
+});
+
+// v1.1.12: Shift/Daily PDF report — renderer se bheja gaya print-
+// friendly HTML aik chhupi window mein load karke PDF banata hai aur
+// Downloads folder mein save karta hai. Returns { ok, path } ya
+// { ok: false, error }.
+ipcMain.handle('save-report-pdf', async (_event, payload) => {
+  let win = null;
+  try {
+    const fileName = String((payload && payload.fileName) || 'RARA-Shift-Report.pdf').replace(/[\\/:*?"<>|]/g, '-');
+    const html = String((payload && payload.html) || '');
+    if (!html) return { ok: false, error: 'Report khaali hai' };
+    win = new BrowserWindow({
+      show: false, width: 794, height: 1123,
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+    });
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    const pdf = await win.webContents.printToPDF({
+      printBackground: true, pageSize: 'A4',
+      // printToPDF margins are in INCHES (12mm ≈ 0.5in); bigger
+      // values than the page itself throw "margins must be less than
+      // or equal to pageSize".
+      margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
+    });
+    const downloadsDir = app.getPath('downloads');
+    try { fs.mkdirSync(downloadsDir, { recursive: true }); } catch (e) { /* dir already exists */ }
+    const outPath = path.join(downloadsDir, fileName);
+    fs.writeFileSync(outPath, pdf);
+    return { ok: true, path: outPath };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || 'PDF nahi ban saki' };
+  } finally {
+    try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) { /* ignore */ }
+  }
+});
+
+// v1.1.12: WhatsApp share — sirf wa.me link kholta hai (file attach
+// nahi hoti; PDF Downloads folder se khud attach karni hoti hai).
+ipcMain.handle('open-external', async (_event, payload) => {
+  try {
+    const url = String((payload && payload.url) || '');
+    if (!url.startsWith('https://wa.me/')) return { ok: false, error: 'Sirf WhatsApp link khul sakta hai' };
+    await shell.openExternal(url);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || 'Link nahi khula' };
+  }
+});
+
+ipcMain.handle('show-item-in-folder', async (_event, payload) => {
+  try {
+    const filePath = String((payload && payload.path) || '');
+    if (!filePath) return { ok: false };
+    shell.showItemInFolder(filePath);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false };
+  }
 });
 ipcMain.handle('print-receipt', async (_e, opts) => {
   try {
@@ -277,6 +470,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   setupAutoUpdater();
+  setupJazzcashIpc();
   // The renderer cannot call app.getPath() itself (app lives in the
   // main process), so hand it the data folder through the environment
   // before the window is created — src/db.js reads RARA_DATA_DIR

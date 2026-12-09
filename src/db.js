@@ -105,6 +105,11 @@ function emptyState() {
     transfers: [],
     stockMovements: [],
     cashSessions: [],
+    // v1.1.12: per-user shifts (Start/Close Shift) — one open shift per
+    // user at a time; sales link to the cashier's open shift when there
+    // is one (shiftId on the sale, null when the sale was rung without
+    // a shift — shifts are never mandatory for a sale).
+    shifts: [],
     appUsers: [],
     // PIN brute-force protection (v1.1.5): per-username
     // { attempts, lockedUntil } — persisted here so restarting the app
@@ -117,7 +122,15 @@ function emptyState() {
       defaultBranchId: 2,
       allowNegativeStock: false,
       sessionTimeoutMinutes: 15,
-      printerName: ''
+      printerName: '',
+      // v1.1.12: Payment Receiving Accounts — Owner ke apne JazzCash /
+      // Easypaisa / Card / Bank accounts [{id, method, name, number}].
+      // Khaali se start hota hai; non-cash sale tabhi hogi jab us
+      // method ka account add ho. Return window (din) aur Owner ka
+      // WhatsApp number (shift PDF report bhejne ke liye).
+      paymentAccounts: [],
+      returnWindowDays: 7,
+      reportWhatsApp: '03368347648'
     }
   };
 }
@@ -209,7 +222,7 @@ const DB = {
       if (u.username) idx.userByUsername.set(norm(u.username), u);
       trackMax('appUsers', u.id);
     });
-    ['purchases', 'expenses', 'employees', 'transfers', 'cashSessions'].forEach((coll) => {
+    ['purchases', 'expenses', 'employees', 'transfers', 'cashSessions', 'shifts'].forEach((coll) => {
       (st[coll] || []).forEach((r) => trackMax(coll, r.id));
     });
     this.indexes = idx;
@@ -272,6 +285,30 @@ const DB = {
   saleByClientRef(ref) {
     if (!ref) return undefined;
     return this._idx().saleByClientRef.get(String(ref));
+  },
+  // v1.1.12: shift lookups. openShiftForUser returns the user's single
+  // open shift (status 'open', no closedAt), or undefined.
+  shiftById(id) {
+    if (id == null) return undefined;
+    return (this.state.shifts || []).find((s) => String(s.id) === String(id));
+  },
+  openShiftForUser(userId) {
+    if (userId == null) return undefined;
+    return (this.state.shifts || []).find((s) =>
+      String(s.userId) === String(userId) &&
+      (String(s.status || '').toLowerCase() === 'open' || !s.closedAt));
+  },
+  paymentAccountById(id) {
+    if (id == null) return undefined;
+    const accs = (this.state.settings && this.state.settings.paymentAccounts) || [];
+    return accs.find((a) => String(a.id) === String(id));
+  },
+  // v1.1.12: return window in days (Owner can change it in Settings,
+  // 1–365). Old data files have no value — default 7.
+  returnWindowDays() {
+    const d = Number(this.state.settings && this.state.settings.returnWindowDays);
+    if (!d || d < 1 || d > 365) return 7;
+    return Math.floor(d);
   },
   userByUsername(username) {
     if (!username || !String(username).trim()) return undefined;
@@ -406,6 +443,11 @@ const DB = {
     // Settings defaults for older data files.
     if (!this.state.settings) this.state.settings = {};
     if (this.state.settings.sessionTimeoutMinutes == null) this.state.settings.sessionTimeoutMinutes = 15;
+    // v1.1.12 defaults for older data files (no re-seed, no data loss).
+    if (!Array.isArray(this.state.shifts)) this.state.shifts = [];
+    if (!Array.isArray(this.state.settings.paymentAccounts)) this.state.settings.paymentAccounts = [];
+    if (this.state.settings.returnWindowDays == null) this.state.settings.returnWindowDays = 7;
+    if (!this.state.settings.reportWhatsApp) this.state.settings.reportWhatsApp = '03368347648';
     // v1.1.3 one-time migration: existing installs were seeded before the
     // RARA Township franchise login existed, so seed.json alone never
     // reaches them. Add the login once (username 'township', default PIN
@@ -980,7 +1022,13 @@ const DB = {
       // Keep a safety copy of the current (possibly broken) state first.
       try { this.backup(); } catch (e) { /* ignore */ }
       this.state = good.state;
+      if (!this.state.settings) this.state.settings = {};
       if (this.state.settings.sessionTimeoutMinutes == null) this.state.settings.sessionTimeoutMinutes = 15;
+      // v1.1.12 defaults (same as load()).
+      if (!Array.isArray(this.state.shifts)) this.state.shifts = [];
+      if (!Array.isArray(this.state.settings.paymentAccounts)) this.state.settings.paymentAccounts = [];
+      if (this.state.settings.returnWindowDays == null) this.state.settings.returnWindowDays = 7;
+      if (!this.state.settings.reportWhatsApp) this.state.settings.reportWhatsApp = '03368347648';
       this.save();
       return { ok: true, at: good.at, name: good.name, products: good.products, sales: good.sales, logins: good.logins };
     } catch (e) {
