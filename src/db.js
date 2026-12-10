@@ -130,7 +130,10 @@ function emptyState() {
       // WhatsApp number (shift PDF report bhejne ke liye).
       paymentAccounts: [],
       returnWindowDays: 7,
-      reportWhatsApp: '03368347648'
+      reportWhatsApp: '03368347648',
+      // v1.1.13: Daily Backup on WhatsApp — auto daily backup ON/OFF +
+      // time; lastAutoAt/lastSentAt/lastSentFile sirf record ke liye.
+      backup: { enabled: false, time: '21:00', lastAutoAt: null, lastSentAt: null, lastSentFile: null }
     }
   };
 }
@@ -448,6 +451,16 @@ const DB = {
     if (!Array.isArray(this.state.settings.paymentAccounts)) this.state.settings.paymentAccounts = [];
     if (this.state.settings.returnWindowDays == null) this.state.settings.returnWindowDays = 7;
     if (!this.state.settings.reportWhatsApp) this.state.settings.reportWhatsApp = '03368347648';
+    // v1.1.13 defaults for older data files (no re-seed, no data loss).
+    if (!this.state.settings.backup || typeof this.state.settings.backup !== 'object') {
+      this.state.settings.backup = { enabled: false, time: '21:00', lastAutoAt: null, lastSentAt: null, lastSentFile: null };
+    } else {
+      if (this.state.settings.backup.enabled == null) this.state.settings.backup.enabled = false;
+      if (!this.state.settings.backup.time) this.state.settings.backup.time = '21:00';
+      if (!('lastAutoAt' in this.state.settings.backup)) this.state.settings.backup.lastAutoAt = null;
+      if (!('lastSentAt' in this.state.settings.backup)) this.state.settings.backup.lastSentAt = null;
+      if (!('lastSentFile' in this.state.settings.backup)) this.state.settings.backup.lastSentFile = null;
+    }
     // v1.1.3 one-time migration: existing installs were seeded before the
     // RARA Township franchise login existed, so seed.json alone never
     // reaches them. Add the login once (username 'township', default PIN
@@ -1029,6 +1042,16 @@ const DB = {
       if (!Array.isArray(this.state.settings.paymentAccounts)) this.state.settings.paymentAccounts = [];
       if (this.state.settings.returnWindowDays == null) this.state.settings.returnWindowDays = 7;
       if (!this.state.settings.reportWhatsApp) this.state.settings.reportWhatsApp = '03368347648';
+      // v1.1.13 defaults (same as load()).
+      if (!this.state.settings.backup || typeof this.state.settings.backup !== 'object') {
+        this.state.settings.backup = { enabled: false, time: '21:00', lastAutoAt: null, lastSentAt: null, lastSentFile: null };
+      } else {
+        if (this.state.settings.backup.enabled == null) this.state.settings.backup.enabled = false;
+        if (!this.state.settings.backup.time) this.state.settings.backup.time = '21:00';
+        if (!('lastAutoAt' in this.state.settings.backup)) this.state.settings.backup.lastAutoAt = null;
+        if (!('lastSentAt' in this.state.settings.backup)) this.state.settings.backup.lastSentAt = null;
+        if (!('lastSentFile' in this.state.settings.backup)) this.state.settings.backup.lastSentFile = null;
+      }
       this.save();
       return { ok: true, at: good.at, name: good.name, products: good.products, sales: good.sales, logins: good.logins };
     } catch (e) {

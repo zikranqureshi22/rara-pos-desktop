@@ -114,12 +114,23 @@
       '<h2>' + esc(branchName) + ' — Dashboard</h2>' +
       '<p class="muted">Sirf is branch ka aaj ka hisaab — cost, profit ya dosri branches ka data yahan nahi dikhta.</p>' +
       '<div class="btn-row" style="margin-bottom:12px"><button type="button" class="btn btn-primary" id="sm-go-pos">Sale Karein</button>' +
-      '<button type="button" class="btn" id="sm-go-sales">Sales History</button></div>' +
+      '<button type="button" class="btn" id="sm-go-sales">Sales History</button>' +
+      // v1.1.13: Daily Backup — WhatsApp. Salesman naya backup bana kar
+      // Owner ko WhatsApp par bhej sakta hai (file Downloads folder se
+      // attach karni hoti hai — wa.me file attach nahi karta).
+      '<button type="button" class="btn btn-whatsapp" id="sm-backup-wa">WhatsApp par Backup Bhejo</button></div>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0">' + cards + '</div>' +
       '<div class="card"><h3>Recent Sales (last 8)</h3>' + recentHtml + '</div>';
     var goPos = containerEl.querySelector('#sm-go-pos');
     if (goPos) goPos.addEventListener('click', function () { try { window.App.go('pos'); } catch (e) {} });
     var goSales = containerEl.querySelector('#sm-go-sales');
     if (goSales) goSales.addEventListener('click', function () { try { window.App.go('sales'); } catch (e) {} });
+    var backupWa = containerEl.querySelector('#sm-backup-wa');
+    if (backupWa) backupWa.addEventListener('click', async function () {
+      try {
+        if (window.App && window.App.sendBackupWhatsApp) { await window.App.sendBackupWhatsApp(); return; }
+      } catch (e) { /* fall through */ }
+      try { if (window.App && window.App.notify) window.App.notify('Masla: WhatsApp share shuru nahi ho saka — dobara koshish karein', 'error'); } catch (e2) { /* ignore */ }
+    });
   };
 })();

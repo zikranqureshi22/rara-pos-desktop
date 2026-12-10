@@ -305,6 +305,108 @@ function setupJazzcashIpc() {
 }
 
 // ---------------------------------------------------------------------------
+// Owner-login email alert (v1.1.13).
+// Jab koi Owner username se login try kare (PIN sahi ya ghalat), POS
+// Owner ke Gmail par foran email bhejta hai (iPhone notification).
+// Credentials (Gmail + App Password) sirf <userData>/
+// login-alert-credentials.json mein hain — kabhi data file, backup,
+// bill ya PDF mein nahi. Offline ho to alert queue file mein save ho
+// jata hai aur internet aate hi bhej diya jata hai. Login kabhi email
+// ka wait nahi karta (renderer ipc.send, fire-and-forget).
+// ---------------------------------------------------------------------------
+let LoginAlert = null;
+try { LoginAlert = require('./src/login-alert.js'); } catch (e) { LoginAlert = null; }
+function loginAlertCredsPath() { return path.join(app.getPath('userData'), 'login-alert-credentials.json'); }
+function loginAlertQueuePath() { return path.join(app.getPath('userData'), 'login-alert-queue.json'); }
+function readLoginAlertCreds() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(loginAlertCredsPath(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return null;
+    const gmail = typeof parsed.gmail === 'string' ? parsed.gmail.trim().toLowerCase() : '';
+    const appPassword = typeof parsed.appPassword === 'string' ? parsed.appPassword.replace(/\s+/g, '') : '';
+    if (!gmail || !appPassword) return null;
+    return { gmail, appPassword };
+  } catch (e) { return null; }
+}
+function writeLoginAlertCreds(creds) {
+  fs.writeFileSync(loginAlertCredsPath(), JSON.stringify({
+    gmail: String(creds.gmail).trim().toLowerCase(),
+    appPassword: String(creds.appPassword).replace(/\s+/g, '')
+  }), 'utf8');
+}
+function clearLoginAlertCreds() {
+  try { fs.unlinkSync(loginAlertCredsPath()); } catch (e) { /* already gone */ }
+}
+function loginAlertSafeState() {
+  const creds = readLoginAlertCreds();
+  if (!creds) return { configured: false, gmailMasked: '' };
+  return { configured: true, gmailMasked: LoginAlert ? LoginAlert.maskGmail(creds.gmail) : creds.gmail };
+}
+async function flushLoginAlertQueue() {
+  if (!LoginAlert) return { sent: 0, remaining: 0 };
+  const creds = readLoginAlertCreds();
+  if (!creds) return { sent: 0, remaining: 0 };
+  try {
+    return await LoginAlert.flushQueue(loginAlertQueuePath(), async (item) => {
+      return LoginAlert.sendLoginAlert({ creds, alert: item, queuePath: null });
+    });
+  } catch (e) { return { sent: 0, remaining: 0 }; }
+}
+async function handleLoginAlert(payload) {
+  if (!LoginAlert) return;
+  const alert = payload || {};
+  // Pehle purani queued emails bhejne ki koshish karein, phir nayi.
+  try { await flushLoginAlertQueue(); } catch (e) { /* ignore */ }
+  const creds = readLoginAlertCreds();
+  if (!creds) return; // feature OFF — kuch nahi karna
+  try {
+    await LoginAlert.sendLoginAlert({ creds, alert, queuePath: loginAlertQueuePath() });
+  } catch (e) { /* sendLoginAlert khud queue karta hai — kabhi crash nahi */ }
+}
+function setupLoginAlertIpc() {
+  if (!LoginAlert) return;
+  ipcMain.handle('login-alert-get-state', () => loginAlertSafeState());
+  ipcMain.handle('login-alert-save-creds', (_e, payload) => {
+    try {
+      const p = payload || {};
+      const v = LoginAlert.validateGmail(p.gmail || '');
+      if (!v.ok) return { ok: false, error: v.error };
+      const pw = String(p.appPassword || '').replace(/\s+/g, '');
+      if (!pw) return { ok: false, error: 'Gmail App Password lazmi hai' };
+      if (pw.length !== 16) return { ok: false, error: 'App Password 16 characters ka hota hai — poora dalein (space ke baghair bhi chalega)' };
+      writeLoginAlertCreds({ gmail: v.value, appPassword: pw });
+      return { ok: true, state: loginAlertSafeState() };
+    } catch (e) { return { ok: false, error: 'Credentials save nahi ho sake' }; }
+  });
+  ipcMain.handle('login-alert-clear-creds', () => {
+    try { clearLoginAlertCreds(); return { ok: true }; } catch (e) { return { ok: false, error: 'Credentials hataye nahi ja sake' }; }
+  });
+  ipcMain.handle('login-alert-test', async () => {
+    const creds = readLoginAlertCreds();
+    if (!creds) return { ok: false, message: 'Pehle Gmail aur App Password save karein' };
+    try {
+      await LoginAlert.sendSmtpMail({
+        user: creds.gmail, pass: creds.appPassword,
+        from: creds.gmail, to: creds.gmail,
+        subject: 'RARA POS - Login Alert Test',
+        text: 'Ye test email hai - RARA POS ka Owner Login Alert kaam kar raha hai.\n\nAgar ye email aap ko mila hai to setting theek hai: jab koi Owner login try karega to aap ko foran email aayega.'
+      });
+      return { ok: true, message: 'Test email bhej di gayi - Gmail check karein' };
+    } catch (e) {
+      const msg = String((e && e.message) || '');
+      if (/password|AUTH|535/i.test(msg)) return { ok: false, message: 'App Password reject ho gaya - App Password dobara check karein (16 characters, space ke baghair)' };
+      if (/timeout|ECONN|ENOTFOUND|network/i.test(msg)) return { ok: false, message: 'Internet nahi hai - connection check kar ke dobara koshish karein' };
+      return { ok: false, message: 'Test email nahi bheji ja saki - dobara koshish karein' };
+    }
+  });
+  // Fire-and-forget: renderer login ka wait nahi karta.
+  ipcMain.on('login-alert', (_e, payload) => { handleLoginAlert(payload); });
+  // Queue flush: app start ke thodi der baad + har 5 minute.
+  setTimeout(() => { flushLoginAlertQueue(); }, 15000);
+  setInterval(() => { flushLoginAlertQueue(); }, 5 * 60 * 1000);
+}
+
+// ---------------------------------------------------------------------------
 // Thermal receipt printing (v1.1.2): the printed receipt must be exactly one
 // page whose length matches the bill content. CSS alone cannot do that
 // (measured: @page size:80mm auto is invalid in Blink, and a square 80mm
@@ -352,6 +454,29 @@ ipcMain.handle('save-report-pdf', async (_event, payload) => {
     return { ok: false, error: (e && e.message) || 'PDF nahi ban saki' };
   } finally {
     try { if (win && !win.isDestroyed()) win.destroy(); } catch (e) { /* ignore */ }
+  }
+});
+
+// v1.1.13: Daily Backup — WhatsApp share. Naya verified backup
+// Downloads folder mein copy karta hai taake WhatsApp mein attach
+// karna aasan ho (backup folder app-data ke andar chhupa hota hai).
+// Returns { ok, path, fileName } ya { ok: false, error }.
+ipcMain.handle('backup-copy-to-downloads', async (_event, payload) => {
+  try {
+    const srcPath = String((payload && payload.path) || '');
+    if (!srcPath || !fs.existsSync(srcPath)) return { ok: false, error: 'Backup file nahi mili' };
+    const fileName = String((payload && payload.fileName) || '').replace(/[\\/:*?"<>|]/g, '-')
+      || ('rara-pos-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+    if (!fileName.endsWith('.json')) return { ok: false, error: 'Backup file ka naam theek nahi hai' };
+    const downloadsDir = app.getPath('downloads');
+    try { fs.mkdirSync(downloadsDir, { recursive: true }); } catch (e) { /* dir already exists */ }
+    const dest = path.join(downloadsDir, fileName);
+    fs.copyFileSync(srcPath, dest);
+    // Verify the copy parses — a backup that cannot be read is useless.
+    JSON.parse(fs.readFileSync(dest, 'utf8'));
+    return { ok: true, path: dest, fileName: fileName };
+  } catch (e) {
+    return { ok: false, error: 'Backup file copy nahi ho saki' };
   }
 });
 
@@ -471,6 +596,7 @@ function createWindow() {
 app.whenReady().then(() => {
   setupAutoUpdater();
   setupJazzcashIpc();
+  setupLoginAlertIpc();
   // The renderer cannot call app.getPath() itself (app lives in the
   // main process), so hand it the data folder through the environment
   // before the window is created — src/db.js reads RARA_DATA_DIR

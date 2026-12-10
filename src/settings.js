@@ -45,6 +45,36 @@
       '<input type="file" id="st-import-file" accept=".json,application/json" style="display:none">' +
       '<p style="font-size:12px;opacity:.75">Import replaces all current data (products, sales, customers, suppliers, expenses, employees, logins and settings) with the file you choose. Export a backup first. Restore Latest Backup sab se naye verified backup se data wapas lata hai.</p></div>';
   }
+  // v1.1.13: Daily Backup — WhatsApp. Auto daily backup (ON/OFF +
+  // time) aur "WhatsApp par Bhejo" button — naya backup ban kar Owner
+  // ke WhatsApp number par wa.me summary khulta hai; file Downloads
+  // folder se khud attach karni hoti hai (wa.me file attach nahi
+  // karta — PDF share ka bhi yahi pattern hai). Salesman dashboard
+  // par bhi yehi button hai.
+  function backupWhatsAppCardHtml() {
+    var bk = { enabled: false, time: '21:00', lastAutoAt: null, lastSentAt: null, lastSentFile: null };
+    try {
+      var raw = S().settings && S().settings.backup;
+      if (raw && typeof raw === 'object') {
+        if (typeof raw.enabled === 'boolean') bk.enabled = raw.enabled;
+        if (typeof raw.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time)) bk.time = raw.time;
+        bk.lastAutoAt = raw.lastAutoAt || null;
+        bk.lastSentAt = raw.lastSentAt || null;
+        bk.lastSentFile = raw.lastSentFile || null;
+      }
+    } catch (e) { /* defaults stand */ }
+    var lastAuto = bk.lastAutoAt ? new Date(bk.lastAutoAt).toLocaleString('en-GB') : 'Abhi tak nahi bana';
+    var lastSent = bk.lastSentAt ? (new Date(bk.lastSentAt).toLocaleString('en-GB') + (bk.lastSentFile ? ' — ' + bk.lastSentFile : '')) : 'Abhi tak nahi bheja';
+    return '<div class="card" style="margin-top:12px"><h3>Daily Backup — WhatsApp par Bhejo</h3>' +
+      '<p>Rozana backup khud banega aur salesman / Owner is button se backup file Owner ke WhatsApp par bhej sakta hai. Backup mein poora data hota hai (products, stock, sales, logins) — file WhatsApp mein khud attach karni hoti hai, link se attach nahi hoti.</p>' +
+      '<div class="form-row"><label><input type="checkbox" id="bk-auto" ' + (bk.enabled ? 'checked' : '') + '> Rozana auto backup ON karein</label>' +
+      '<label>Backup Time <input type="time" id="bk-time" value="' + esc(bk.time) + '"></label></div>' +
+      '<button class="btn btn-primary" id="bk-save-auto">Backup Setting Save Karein</button> ' +
+      '<button class="btn" id="bk-now">Backup Abhi Banao</button> ' +
+      '<button class="btn btn-whatsapp" id="bk-wa">WhatsApp par Bhejo</button>' +
+      '<p style="margin-top:8px">Last auto-backup: <b>' + esc(lastAuto) + '</b> &nbsp;|&nbsp; Last WhatsApp send: <b>' + esc(lastSent) + '</b></p>' +
+      '<p style="font-size:12px;opacity:.75">Owner WhatsApp number (Defaults mein) par backup summary khulegi. Backup file Downloads folder mein copy hogi — wahan se chat mein attach kar ke bhejein. Backup file mein poora data hota hai, is liye sirf Owner ke apne number par bhejein.</p></div>';
+  }
   // Self auto-update: the app checks GitHub Releases for a new version
   // and installs it itself — no manual reinstall. The repo is PRIVATE,
   // so a read-only GitHub token is needed once (see the steps below).
@@ -155,6 +185,25 @@
       '<p style="font-size:12px;opacity:.75">Credentials kahan se milenge: JazzCash merchant portal (merchant account) — wahan se Merchant ID, Password aur Integrity Salt copy karein aur yahan dalein. Ye aap ke JazzCash wallet ka PIN ya account password NAHI hain. Credentials sirf is laptop par save hote hain — backup export mein nahi aate, aur kahin aur nahi bheje jate. Pehle Sandbox par test karein (koi asal payment nahi hogi), phir Live par jayein.</p></div>';
   }
 
+  // v1.1.13: Owner-login email alert — jab koi Owner username se login
+  // try kare (PIN sahi ya ghalat) to Owner ke Gmail par foran email.
+  // Gmail + App Password sirf is laptop par save hote hain
+  // (<userData>/login-alert-credentials.json — data file / backup mein
+  // NAHI), password kabhi wapas display nahi hota. Offline ho to email
+  // queue ho jata hai aur internet aate hi bhej diya jata hai.
+  function loginAlertCardHtml() {
+    return '<div class="card" style="margin-top:12px"><h3>Login Alert (Email) — Owner Login ki Khabar</h3>' +
+      '<p style="font-size:13px">Jab koi Owner login (Zikran Zahid) try kare — PIN sahi ho ya ghalat — to aap ke Gmail par foran email aayega (iPhone par notification). Salesman Owner login try kare to aap ko foran pata chal jayega. 5 ghalat PIN par lockout ki khabar bhi isi email mein aayegi.</p>' +
+      '<p id="la-status-line" style="font-size:13px">Status: <b>check ho raha hai…</b></p>' +
+      '<div class="form-row">' +
+      '<label>Gmail Address * <input id="la-gmail" type="text" maxlength="80" autocomplete="off" placeholder="zikranqureshi22@gmail.com"></label>' +
+      '<label>Gmail App Password * <input id="la-password" type="password" maxlength="30" autocomplete="off" placeholder="16 characters ka App Password"></label></div>' +
+      '<button type="button" class="btn btn-primary" id="la-save">Login Alert Save Karein</button> ' +
+      '<button type="button" class="btn" id="la-test">Test Email Bhejein</button> ' +
+      '<button type="button" class="btn btn-danger" id="la-clear">Alert Band Karein</button>' +
+      '<p style="font-size:12px;opacity:.75">App Password kaise banayein: Google Account kholein → Security → 2-Step Verification ON karein → App passwords → Mail select karein → 16 characters ka password milega, use yahan dalein. Ye aap ke Gmail login ka password NAHI hai — sirf is app ke liye banta hai aur kabhi bhi revoke kar sakte hain. Credentials sirf is laptop par save hote hain — backup export mein nahi aate. Email bhejne ke liye laptop par internet lazmi hai; offline ho to email queue ho jayega aur internet aate hi bhej diya jayega.</p></div>';
+  }
+
   Screens.settings = function render(containerEl) {
     if (!isOwner()) {
       containerEl.innerHTML = '<div class="card"><h2>Access denied</h2><p>Only the Owner can change settings.</p><button class="btn" id="st-back">Back to Dashboard</button></div>';
@@ -183,7 +232,7 @@
       '<p style="font-size:12px;opacity:.75">Session Timeout: itne minute tak koi activity na ho to app lock ho jayega aur PIN dobara mangega (data aur branch waisi ki waisi rehti hai). 1 minute pehle warning notice aata hai.</p>' +
       '<p style="font-size:12px;opacity:.75">Live Background: ON ho to Dark theme me video background chalta hai; OFF ho to plain dark background rehta hai aur video pause ho jata hai. Light theme me video kabhi nahi chalta.</p>' +
       '<button class="btn btn-primary" id="st-save-defaults">Save Defaults</button></div>' +
-      paymentAccountsCardHtml() + jazzcashCardHtml() + backupCardHtml() + printerCardHtml() + updatesCardHtml() + dataCheckHtml();
+      paymentAccountsCardHtml() + jazzcashCardHtml() + loginAlertCardHtml() + backupCardHtml() + backupWhatsAppCardHtml() + printerCardHtml() + updatesCardHtml() + dataCheckHtml();
 
     containerEl.querySelector('#st-save-business').addEventListener('click', function () {
       var name = val('st-name', containerEl).trim();
@@ -306,6 +355,61 @@
         } catch (e) { notify('Masla: Credentials hataye nahi ja sake', 'error'); }
       });
     })();
+    // v1.1.13: Owner-login email alert — Save / Test / Clear.
+    // Gmail aur App Password kabhi wapas display nahi hote (input
+    // khaali rehta hai; status line sirf masked Gmail dikhati hai).
+    // Credentials main process mein <userData>/login-alert-credentials.json
+    // mein save hote hain — data file / backup export mein NAHI.
+    (function wireLoginAlert() {
+      var ipc = null;
+      try { ipc = require('electron').ipcRenderer; } catch (e) { ipc = null; }
+      var statusEl = containerEl.querySelector('#la-status-line');
+      function showStatus(state) {
+        if (!statusEl) return;
+        if (!state) { statusEl.innerHTML = 'Status: <b>check nahi ho saka</b>'; return; }
+        if (state.configured) statusEl.innerHTML = 'Status: <b>ON hai</b> — Email ' + esc(state.gmailMasked || '') + ' par jayega';
+        else statusEl.innerHTML = 'Status: <b>OFF hai</b> — Owner login ki khabar email par nahi aayegi';
+      }
+      async function refreshState() {
+        if (!ipc) { showStatus(null); return; }
+        try { showStatus(await ipc.invoke('login-alert-get-state')); }
+        catch (e) { showStatus(null); }
+      }
+      refreshState();
+      var saveBtn = containerEl.querySelector('#la-save');
+      if (saveBtn) saveBtn.addEventListener('click', async function () {
+        if (!ipc) { notify('Masla: Login Alert save nahi ho saka', 'error'); return; }
+        var gm = val('la-gmail', containerEl).trim();
+        var pw = val('la-password', containerEl);
+        if (!gm || !pw) { notify('Gmail address aur App Password — dono lazmi hain', 'error'); return; }
+        try {
+          var res = await ipc.invoke('login-alert-save-creds', { gmail: gm, appPassword: pw });
+          if (res && res.ok) { notify('Login Alert save ho gaya — Test Email se check karein', 'success'); Screens.settings(containerEl); }
+          else notify('Masla: ' + ((res && res.error) || 'save nahi ho sake'), 'error');
+        } catch (e) { notify('Masla: Login Alert save nahi ho saka', 'error'); }
+      });
+      var testBtn = containerEl.querySelector('#la-test');
+      if (testBtn) testBtn.addEventListener('click', async function () {
+        if (!ipc) { notify('Masla: Test email nahi bheji ja saki', 'error'); return; }
+        notify('Test email bheji ja rahi hai…', 'info');
+        try {
+          var res = await ipc.invoke('login-alert-test');
+          if (res && res.ok) notify(res.message || 'Test email bhej di gayi', 'success');
+          else notify('Masla: ' + ((res && res.message) || 'test email nahi bheji ja saki'), 'error');
+        } catch (e) { notify('Masla: Test email nahi bheji ja saki — internet check karein', 'error'); }
+      });
+      var clearBtn = containerEl.querySelector('#la-clear');
+      if (clearBtn) clearBtn.addEventListener('click', async function () {
+        var ok = await confirmDlg('Login Alert Band Karein?', 'Gmail aur App Password is laptop se delete ho jayenge. Owner login ki email khabar band ho jayegi.');
+        if (!ok) return;
+        if (!ipc) { notify('Masla: Alert band nahi ho saka', 'error'); return; }
+        try {
+          var res = await ipc.invoke('login-alert-clear-creds');
+          if (res && res.ok) { notify('Login Alert band kar diya gaya', 'success'); Screens.settings(containerEl); }
+          else notify('Masla: Alert band nahi ho saka', 'error');
+        } catch (e) { notify('Masla: Alert band nahi ho saka', 'error'); }
+      });
+    })();
     // Live Background toggle applies immediately (no need to press Save).
     containerEl.querySelector('#st-live-bg').addEventListener('change', function () {
       var on = !!containerEl.querySelector('#st-live-bg').checked;
@@ -326,6 +430,36 @@
       if (res.ok) { notify('Backup ban gaya aur verify ho gaya — ' + (res.name || ''), 'success'); }
       else { notify('Masla: Backup nahi ban saka — ' + (res.error || 'dobara koshish karein'), 'error'); return; }
       Screens.settings(containerEl);
+    });
+    // v1.1.13: Daily Backup — WhatsApp (auto setting + send).
+    containerEl.querySelector('#bk-save-auto').addEventListener('click', function () {
+      var on = !!containerEl.querySelector('#bk-auto').checked;
+      var tm = val('bk-time', containerEl).trim();
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(tm)) { notify('Backup time theek nahi hai (HH:MM, masalan 21:00).', 'error'); return; }
+      st.settings = st.settings || {};
+      st.settings.backup = st.settings.backup || {};
+      st.settings.backup.enabled = on;
+      st.settings.backup.time = tm;
+      save();
+      notify(on ? ('Rozana auto backup ON hai — har roz ' + tm + ' par backup banega') : 'Rozana auto backup OFF hai', 'success');
+      Screens.settings(containerEl);
+    });
+    containerEl.querySelector('#bk-now').addEventListener('click', function () {
+      var res = { ok: false };
+      try { res = DB.backup ? DB.backup() : { ok: false }; } catch (e) { res = { ok: false, error: e && e.message ? e.message : 'Backup nahi ban saka' }; }
+      if (res.ok) { notify('Backup ban gaya aur verify ho gaya — ' + (res.name || ''), 'success'); }
+      else { notify('Masla: Backup nahi ban saka — ' + (res.error || 'dobara koshish karein'), 'error'); return; }
+      Screens.settings(containerEl);
+    });
+    containerEl.querySelector('#bk-wa').addEventListener('click', async function () {
+      try {
+        if (window.App && App.sendBackupWhatsApp) {
+          var res = await App.sendBackupWhatsApp();
+          if (res && res.ok) Screens.settings(containerEl);
+          return;
+        }
+      } catch (e) { /* fall through */ }
+      notify('Masla: WhatsApp share shuru nahi ho saka — dobara koshish karein', 'error');
     });
     // Updates card: token save/clear, manual check, restart-to-install,
     // auto-check toggle. The token value itself is never displayed back
