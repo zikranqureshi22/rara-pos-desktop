@@ -71,11 +71,6 @@ function ensureState() {
   if (!Array.isArray(s.sales)) s.sales = [];
   if (!Array.isArray(s.stockMovements)) s.stockMovements = [];
   if (!Array.isArray(s.transfers)) s.transfers = [];
-  // v1.1.12: shifts + payment accounts (older data files).
-  if (!Array.isArray(s.shifts)) s.shifts = [];
-  if (!s.settings.paymentAccounts || !Array.isArray(s.settings.paymentAccounts)) s.settings.paymentAccounts = [];
-  if (s.settings.returnWindowDays == null) s.settings.returnWindowDays = 7;
-  if (!s.settings.reportWhatsApp) s.settings.reportWhatsApp = '03368347648';
   if (!Array.isArray(s.purchases)) s.purchases = [];
   if (!Array.isArray(s.suppliers)) s.suppliers = [];
   if (!Array.isArray(s.expenses)) s.expenses = [];
@@ -124,12 +119,7 @@ const NAV = [
   { id: 'products', label: 'Products', action: 'products' },
   { id: 'stock', label: 'Stock', action: 'stock' },
   { id: 'sales', label: 'Sales History', action: 'sales' },
-  // v1.1.12: Shift (Start/Close Shift, Shift History) + Returns list.
-  // Same permission as Sale/Return — every role that can sell can run
-  // a shift and process returns; payment verification stays Owner-only
-  // (enforced at the Verify button, not in the nav).
-  { id: 'shift', label: 'Shift', action: 'shift' },
-  { id: 'returns', label: 'Returns', action: 'return' },
+  { id: 'daily-report', label: 'Daily Report', action: 'daily-report' },
   { id: 'purchases', label: 'Purchases', action: 'purchases' },
   { id: 'customers', label: 'Customers', action: 'customers' },
   { id: 'suppliers', label: 'Suppliers', action: 'suppliers' },
@@ -277,9 +267,6 @@ const App = {
     }
     // Self auto-update: listen for main-process update events (progress,
     // ready-to-install, errors) and show them as Roman Urdu notices.
-    // v1.1.13: Daily Backup watcher — rozana set time par khud backup
-    // banata hai (login ki zaroorat nahi — app khula ho to kaafi hai).
-    try { if (window.App.startBackupWatcher) window.App.startBackupWatcher(); } catch (e) { /* backup watcher is optional */ }
     try { this.initUpdateBridge(); } catch (e) { /* updates are optional */ }
     this.renderLogin();
   },
@@ -440,11 +427,11 @@ const App = {
     if (OWNER_ONLY.indexOf(action) !== -1) return false;
     if (role === 'Manager') {
       return ['dashboard', 'sale', 'return', 'products', 'stock', 'sales',
-              'customers', 'expenses', 'cash', 'shift'].indexOf(action) !== -1;
+              'customers', 'expenses', 'cash', 'daily-report'].indexOf(action) !== -1;
     }
     if (role === 'Cashier') {
       // Cashier: sale + return + own stock only (plus own sales history).
-      return ['sale', 'return', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
+      return ['sale', 'return', 'stock', 'sales', 'daily-report'].indexOf(action) !== -1;
     }
     if (role === 'Franchise') {
       // Franchise (v1.1.3): own branch only — sell, view own-branch stock,
@@ -453,7 +440,7 @@ const App = {
       // dashboard (all branches), no customers/cash screens (cross-branch
       // data), and no suppliers, users/logins, Settings or price changes
       // (those stay OWNER_ONLY / Owner-or-Manager in their screens).
-      return ['franchise-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
+      return ['franchise-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'daily-report'].indexOf(action) !== -1;
     }
     if (role === 'Salesman') {
       // Salesman (v1.1.5): RARA Outlet only — own salesman dashboard,
@@ -463,7 +450,7 @@ const App = {
       // Stock screens show this role no cost columns). No suppliers,
       // purchases, expenses, customers, employees, cash register,
       // branches, logins, reports or settings.
-      return ['salesman-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'shift'].indexOf(action) !== -1;
+      return ['salesman-dashboard', 'sale', 'return', 'products', 'stock', 'sales', 'daily-report'].indexOf(action) !== -1;
     }
     return false;
   },
@@ -704,8 +691,6 @@ const App = {
         let lock = null;
         try { lock = DB.isLoginLocked(u.username); } catch (e) { lock = null; }
         if (lock && lock.locked) {
-          // v1.1.13: lock hua login bhi Owner-login try hai — email alert.
-          if (u.role === 'Owner') this.sendLoginAlert({ name: u.name, username: u.username, role: u.role, result: 'locked', attempts: (lock && lock.attempts) || 0, locked: true, remainingMinutes: (lock && lock.remainingMinutes) || 0, branch: this.loginAlertBranch(), time: new Date().toISOString() });
           this.notify('Ye login lock hai — ' + lock.remainingMinutes + ' minute baad dobara koshish karein', 'error');
           pinInput.value = '';
           showLockMsg();
@@ -717,14 +702,10 @@ const App = {
       try { ok = DB.checkPin ? DB.checkPin(u, pin) : false; } catch (e) { ok = false; }
       if (ok) {
         if (DB.recordSuccessfulLogin) { try { DB.recordSuccessfulLogin(u.username); } catch (e) {} }
-        // v1.1.13: Owner-login kamyab hua — email alert (fire-and-forget).
-        if (u.role === 'Owner') this.sendLoginAlert({ name: u.name, username: u.username, role: u.role, result: 'success', attempts: 0, locked: false, branch: this.loginAlertBranch(), time: new Date().toISOString() });
         this.login(u);
       } else {
-        let lockedNow = false, attemptsNow = 0;
-        if (DB.recordFailedLogin) { try { const r = DB.recordFailedLogin(u.username); lockedNow = !!(r && r.locked); attemptsNow = (r && r.attempts) || 0; } catch (e) {} }
-        // v1.1.13: Owner-login ghalat PIN — email alert (lockout ho to wo bhi).
-        if (u.role === 'Owner') this.sendLoginAlert({ name: u.name, username: u.username, role: u.role, result: 'failed', attempts: attemptsNow, locked: lockedNow, branch: this.loginAlertBranch(), time: new Date().toISOString() });
+        let lockedNow = false;
+        if (DB.recordFailedLogin) { try { const r = DB.recordFailedLogin(u.username); lockedNow = !!(r && r.locked); } catch (e) {} }
         if (lockedNow) this.notify('5 ghalat PIN — ye login 15 minute ke liye lock ho gaya hai', 'error');
         else this.notify('Ghalat PIN — dobara koshish karein', 'error');
         pinInput.value = '';
@@ -801,19 +782,6 @@ const App = {
     });
     wrap.appendChild(form);
     return wrap;
-  },
-
-  // v1.1.13: Owner-login email alert — fire-and-forget. Login kabhi
-  // email ka wait nahi karta; main process bhejta hai (offline ho to
-  // queue ho jata hai). Sirf Owner-role ki koshish par bhejte hain.
-  sendLoginAlert(payload) {
-    try {
-      if (this._updateIpc) this._updateIpc.send('login-alert', payload || {});
-    } catch (e) { /* alert is optional — login must never break */ }
-  },
-  loginAlertBranch() {
-    try { if (this.branchName) return this.branchName(this.currentBranchId()); } catch (e) { /* ignore */ }
-    return '';
   },
 
   login(user) {

@@ -1,0 +1,247 @@
+/* RARA POS — Daily Outlet Sales Report (added on v1.1.11 base)
+   One day's outlet sales as a bill-style document: RARA logo header,
+   product-wise qty + amount, returns, grand total, and stock summary
+   (start of day / sold / remaining). PDF saved to Downloads via main
+   process printToPDF; WhatsApp share opens wa.me to the Owner with a
+   summary (the PDF file itself is attached manually in WhatsApp).
+   No cost/profit is shown, so every role may open it; non-Owner roles
+   are locked to their own branch. */
+(function () {
+  'use strict';
+  var DB = null, LOGO = '';
+  try { DB = require('./db.js'); } catch (e) { try { DB = require('./src/db.js'); } catch (e2) {} }
+  try { LOGO = require('./receipt-logo.js'); } catch (e) { try { LOGO = require('./src/receipt-logo.js'); } catch (e2) {} }
+  if (typeof window !== 'undefined') window.Screens = window.Screens || {};
+
+  var OWNER_WHATSAPP = '923368347648'; // 0336 8347648
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) { return 'Rs ' + (Number(n) || 0).toLocaleString('en-PK', { maximumFractionDigits: 2 }); }
+  function isoDay(d) { var t = new Date(d); if (isNaN(t)) return ''; return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+  function todayIso() { return isoDay(new Date()); }
+  function itemQty(it) { return Number(it.qty != null ? it.qty : (it.quantity != null ? it.quantity : 1)) || 0; }
+  function itemPrice(it) { return Number(it.unitPrice != null ? it.unitPrice : (it.price != null ? it.price : (it.salePrice != null ? it.salePrice : 0))) || 0; }
+  function itemDiscount(it) { return Number(it.lineDiscount != null ? it.lineDiscount : (it.discount || 0)) || 0; }
+  function itemAmount(it) { return it.lineTotal != null ? Number(it.lineTotal) || 0 : itemQty(it) * itemPrice(it) - itemDiscount(it); }
+  function isCancelled(s) { var t = String(s.status || '').toLowerCase(); return t === 'cancelled' || t === 'canceled'; }
+
+  /* Pure computation — also used by the node test harness.
+     branchId: a branch id, or 'all' for every branch (Owner only in UI).
+     Stock start/end are derived from the signed stockMovements log
+     (every stock change in this app logs a movement: Sale, Return,
+     Transfer In/Out, Purchase, Correction, Opening Stock...):
+       endOfDay = currentStock - sum(movements after that day)
+       startOfDay = endOfDay - sum(movements on that day)
+     Exact as long as the movement log is complete. */
+  function computeDailyReport(state, dateISO, branchId) {
+    var st = state || {};
+    var all = branchId == null || branchId === 'all';
+    function branchOk(rec) { return all || rec.branchId == null || String(rec.branchId) === String(branchId); }
+    var branch = all ? null : (st.branches || []).find(function (b) { return String(b.id) === String(branchId); });
+
+    var sales = (st.sales || []).filter(function (s) {
+      return !isCancelled(s) && branchOk(s) && isoDay(s.date || s.createdAt) === dateISO;
+    });
+
+    var products = {}; // key -> {id,name,qty,amount,returnedQty,refund}
+    function row(id, name) {
+      var k = id != null ? String(id) : String(name);
+      if (!products[k]) products[k] = { id: id, name: name || 'Product', qty: 0, amount: 0, returnedQty: 0, refund: 0 };
+      return products[k];
+    }
+    var billDiscount = 0, deliveryCharges = 0, bills = sales.length;
+    sales.forEach(function (s) {
+      billDiscount += Number(s.discount) || 0;
+      deliveryCharges += Number(s.deliveryCharges) || 0;
+      (s.items || []).forEach(function (it) {
+        var r = row(it.productId, it.productName || it.name);
+        r.qty += itemQty(it);
+        r.amount += itemAmount(it);
+      });
+    });
+
+    // Returns recorded ON that day (the sale itself may be older).
+    var returnRows = [], refundTotal = 0;
+    (st.sales || []).forEach(function (s) {
+      if (!branchOk(s)) return;
+      (s.returns || []).forEach(function (ret) {
+        if (isoDay(ret.date || s.date || s.createdAt) !== dateISO) return;
+        var items = ret.items || [];
+        var itemValue = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
+        var refund = Number(ret.refund) || 0;
+        refundTotal += refund;
+        items.forEach(function (it) {
+          var share = itemValue > 0 ? refund * ((Number(it.amount) || 0) / itemValue) : refund / (items.length || 1);
+          var r = row(it.productId, it.productName || it.name);
+          r.returnedQty += Number(it.qty) || 0;
+          r.refund += share;
+          returnRows.push({ name: it.productName || it.name || 'Product', qty: Number(it.qty) || 0, refund: share, billNo: s.billNo || ('#' + s.id) });
+        });
+      });
+    });
+
+    var productRows = Object.keys(products).map(function (k) { return products[k]; })
+      .filter(function (r) { return r.qty > 0 || r.returnedQty > 0; })
+      .sort(function (a, b) { return b.amount - a.amount || String(a.name).localeCompare(String(b.name)); });
+    var productTotal = productRows.reduce(function (a, r) { return a + r.amount; }, 0);
+    var totalQty = productRows.reduce(function (a, r) { return a + r.qty; }, 0);
+    var grandTotal = productTotal - billDiscount + deliveryCharges - refundTotal;
+
+    // Stock summary for every product (start / sold-net / other movements / remaining).
+    var movements = (st.stockMovements || []).filter(branchOk);
+    var stockRows = (st.products || []).map(function (p) {
+      var current = all
+        ? (typeof p.stock === 'number' ? p.stock : (p.branchStocks || []).reduce(function (a, b) { return a + (Number(b.qty) || 0); }, 0))
+        : ((p.branchStocks || []).find(function (b) { return String(b.branchId) === String(branchId); }) || {}).qty || 0;
+      var onDay = 0, afterDay = 0;
+      movements.forEach(function (m) {
+        if (String(m.productId) !== String(p.id)) return;
+        var d = isoDay(m.date);
+        if (d === dateISO) onDay += Number(m.qty) || 0;
+        else if (d > dateISO) afterDay += Number(m.qty) || 0;
+      });
+      var end = current - afterDay;
+      var start = end - onDay;
+      var soldRow = products[String(p.id)] || { qty: 0, returnedQty: 0 };
+      var netSold = soldRow.qty - soldRow.returnedQty;
+      // Everything else that moved stock that day (transfer/purchase/correction).
+      var other = onDay + netSold;
+      return { id: p.id, name: p.name, start: start, sold: soldRow.qty, returned: soldRow.returnedQty, other: other, remaining: end };
+    }).filter(function (r) { return r.start !== 0 || r.sold !== 0 || r.returned !== 0 || r.other !== 0 || r.remaining !== 0; })
+      .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
+
+    return {
+      date: dateISO, branchId: all ? 'all' : branchId,
+      branchName: all ? 'All Branches' : (branch ? branch.name : String(branchId)),
+      branchAddress: branch ? (branch.address || '') : '',
+      bills: bills, productRows: productRows, productTotal: productTotal, totalQty: totalQty,
+      billDiscount: billDiscount, deliveryCharges: deliveryCharges,
+      returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
+      stockRows: stockRows
+    };
+  }
+
+  function buildReportHtml(r) {
+    var prodRows = r.productRows.map(function (p, i) {
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(p.name) + '</td><td class="n">' + p.qty + '</td><td class="n">' + esc(money(p.amount)) + '</td></tr>';
+    }).join('') || '<tr><td colspan="4" class="c">Is din koi sale nahi hui.</td></tr>';
+    var retSection = r.returnRows.length
+      ? '<h2>Returns</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty</th><th class="n">Refund</th></tr></thead><tbody>' +
+        r.returnRows.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.name) + ' <span class="muted">(' + esc(x.billNo) + ')</span></td><td class="n">' + x.qty + '</td><td class="n">-' + esc(money(x.refund)) + '</td></tr>'; }).join('') +
+        '<tr class="tot"><td colspan="3">Total Refund</td><td class="n">-' + esc(money(r.refundTotal)) + '</td></tr></tbody></table>'
+      : '';
+    var stockRows = r.stockRows.map(function (s, i) {
+      return '<tr><td>' + (i + 1) + '</td><td>' + esc(s.name) + '</td><td class="n">' + s.start + '</td><td class="n">' + s.sold + '</td><td class="n">' + s.returned + '</td><td class="n">' + (s.other > 0 ? '+' : '') + s.other + '</td><td class="n"><b>' + s.remaining + '</b></td></tr>';
+    }).join('') || '<tr><td colspan="7" class="c">Stock record nahi hai.</td></tr>';
+    var niceDate = new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>RARA Daily Sales Report ' + esc(r.date) + '</title><style>' +
+      'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px} .head{text-align:center;border-bottom:3px double #111;padding-bottom:12px}' +
+      '.head img{max-height:64px} .brand{font-size:30px;letter-spacing:6px;font-weight:700} .sub{font-size:13px;letter-spacing:2px}' +
+      'h1{font-size:19px;text-align:center;margin:16px 0 4px} .meta{text-align:center;color:#444;font-size:13px;margin-bottom:14px}' +
+      'h2{font-size:15px;margin:20px 0 6px} table{width:100%;border-collapse:collapse;font-size:13px}' +
+      'th,td{border:1px solid #bbb;padding:6px 8px;text-align:left} th{background:#111;color:#fff} .n{text-align:right} .c{text-align:center;color:#555}' +
+      '.tot td{font-weight:700;background:#eee} .grand{margin-top:18px;border:2px solid #111;padding:12px;text-align:right;font-size:17px}' +
+      '.muted{color:#666;font-size:11px} .foot{margin-top:22px;text-align:center;color:#666;font-size:11px}' +
+      '@media print{body{margin:12px}}</style></head><body>' +
+      '<div class="head">' + (LOGO ? '<img src="' + LOGO + '" alt="RARA">' : '<div class="brand">RARA</div>') +
+      '<div class="sub">Fragrance / Fashions</div>' +
+      (r.branchAddress ? '<div class="muted">' + esc(r.branchAddress) + '</div>' : '') + '</div>' +
+      '<h1>Daily Outlet Sales Report</h1><div class="meta">' + esc(r.branchName) + ' &nbsp;|&nbsp; ' + esc(niceDate) + ' &nbsp;|&nbsp; ' + r.bills + ' bill(s)</div>' +
+      '<h2>Product-wise Sale</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty Sold</th><th class="n">Amount</th></tr></thead><tbody>' + prodRows +
+      '<tr class="tot"><td colspan="2">Total</td><td class="n">' + r.totalQty + '</td><td class="n">' + esc(money(r.productTotal)) + '</td></tr></tbody></table>' +
+      retSection +
+      '<div class="grand">' +
+      (r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
+      (r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
+      (r.refundTotal ? 'Returns Refund: -' + esc(money(r.refundTotal)) + '<br>' : '') +
+      '<b>Grand Total: ' + esc(money(r.grandTotal)) + '</b></div>' +
+      '<h2>Stock Summary</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Din Start Qty</th><th class="n">Sold</th><th class="n">Returned</th><th class="n">Stock In/Out</th><th class="n">Baqi Qty</th></tr></thead><tbody>' + stockRows + '</tbody></table>' +
+      '<p class="muted">Din Start Qty aur Baqi Qty stock movement record se nikali gayi hain (Start − Sold + Returned + Stock In/Out = Baqi).</p>' +
+      '<div class="foot">RARA — Fragrance / Fashions &nbsp;|&nbsp; WhatsApp: 0336 8347648 &nbsp;|&nbsp; Report bani: ' + esc(new Date().toLocaleString('en-GB')) + '</div>' +
+      '</body></html>';
+  }
+
+  function summaryText(r) {
+    var lines = ['RARA Daily Sales Report', r.branchName + ' — ' + r.date, 'Bills: ' + r.bills];
+    r.productRows.forEach(function (p, i) { lines.push((i + 1) + '. ' + p.name + ' — ' + p.qty + ' pcs — ' + money(p.amount)); });
+    if (r.refundTotal) lines.push('Returns refund: -' + money(r.refundTotal));
+    lines.push('Grand Total: ' + money(r.grandTotal));
+    lines.push('(PDF file Downloads mein save hai, yahan attach kar dein)');
+    return lines.join('\n');
+  }
+
+  function render(containerEl) {
+    var st = DB.state;
+    var user = (window.App && App.user) || {};
+    var isOwner = user.role === 'Owner';
+    var dateVal = containerEl._drDate || todayIso();
+    var branchVal = isOwner ? (containerEl._drBranch || String(App.currentBranchId())) : String(user.branchId != null ? user.branchId : App.currentBranchId());
+
+    containerEl.innerHTML = '<h2>Daily Sales Report</h2>' +
+      '<div class="card"><div class="form-row">' +
+      '<label>Date <input type="date" id="dr-date" value="' + esc(dateVal) + '"></label>' +
+      (isOwner
+        ? '<label>Branch <select id="dr-branch"><option value="all">All Branches</option>' + (st.branches || []).map(function (b) { return '<option value="' + esc(b.id) + '"' + (String(b.id) === String(branchVal) ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join('') + '</select></label>'
+        : '<label>Branch <input type="text" disabled value="' + esc(((st.branches || []).find(function (b) { return String(b.id) === String(branchVal); }) || {}).name || branchVal) + '"></label>') +
+      '</div><div class="btn-row">' +
+      '<button class="btn btn-primary" id="dr-run">Report Banayein</button>' +
+      '<button class="btn" id="dr-pdf">PDF File Save Karein (Downloads)</button>' +
+      '<button class="btn btn-whatsapp" id="dr-wa">WhatsApp par Bhejein (Owner)</button>' +
+      '<button class="btn" id="dr-print">Print</button></div>' +
+      '<p class="muted">WhatsApp par summary text jayega; PDF file pehle save karke WhatsApp mein khud attach karni hogi.</p></div>' +
+      '<div id="dr-result"></div>';
+
+    function current() {
+      var d = containerEl.querySelector('#dr-date').value || todayIso();
+      var b = isOwner ? containerEl.querySelector('#dr-branch').value : branchVal;
+      containerEl._drDate = d; containerEl._drBranch = b;
+      return computeDailyReport(DB.state, d, b);
+    }
+    function draw() {
+      var r = current();
+      containerEl._drLast = r;
+      var frame = '<iframe id="dr-frame" style="width:100%;height:720px;border:1px solid #888;background:#fff;border-radius:8px"></iframe>';
+      containerEl.querySelector('#dr-result').innerHTML = frame;
+      var doc = containerEl.querySelector('#dr-frame').contentWindow.document;
+      doc.open(); doc.write(buildReportHtml(r)); doc.close();
+    }
+    draw();
+    containerEl.querySelector('#dr-run').addEventListener('click', draw);
+    containerEl.querySelector('#dr-print').addEventListener('click', function () {
+      draw();
+      var w = containerEl.querySelector('#dr-frame').contentWindow;
+      w.focus(); w.print();
+    });
+    containerEl.querySelector('#dr-wa').addEventListener('click', function () {
+      var r = current();
+      var url = 'https://wa.me/' + OWNER_WHATSAPP + '?text=' + encodeURIComponent(summaryText(r));
+      try { require('electron').shell.openExternal(url); } catch (e) { window.open(url, '_blank'); }
+    });
+    containerEl.querySelector('#dr-pdf').addEventListener('click', function () {
+      var r = current();
+      var html = buildReportHtml(r);
+      var fileName = 'RARA-Daily-Report-' + r.date + '-' + String(r.branchName).replace(/[^A-Za-z0-9]+/g, '-') + '.pdf';
+      var done = function (msg, type) { try { App.notify(msg, type || 'success'); } catch (e) { alert(msg); } };
+      try {
+        var ipc = require('electron').ipcRenderer;
+        ipc.invoke('save-report-pdf', { html: html, fileName: fileName }).then(function (res) {
+          if (res && res.ok) done('PDF save ho gayi: Downloads/' + fileName);
+          else done('PDF nahi ban saki — Print button se PDF bana lein.', 'error');
+        }).catch(function () { done('PDF nahi ban saki — Print button se PDF bana lein.', 'error'); });
+      } catch (e) {
+        // Non-Electron fallback: download the same document as HTML.
+        var blob = new Blob([html], { type: 'text/html' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fileName.replace(/\.pdf$/, '.html');
+        document.body.appendChild(a); a.click(); a.remove();
+        done('Report file download ho gayi (HTML).');
+      }
+    });
+  }
+
+  if (typeof window !== 'undefined' && window.Screens) window.Screens['daily-report'] = render;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { computeDailyReport: computeDailyReport, buildReportHtml: buildReportHtml, summaryText: summaryText };
+  }
+})();

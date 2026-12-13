@@ -1,0 +1,480 @@
+{
+  "products": [
+    {
+      "id": 1,
+      "name": "B4 Berry",
+      "price": 3000,
+      "purchasePrice": 1254,
+      "wholesalePrice": 0,
+      "franchisePrice": 2300,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-B4B-50-002",
+      "barcode": "",
+      "notes": "Top: Green Leaves, Apple · Middle: Lotus, Mimosa · Base: Musk, Cedar, Oakmoss, Amber",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/b4berry-50ml.jpg"
+    },
+    {
+      "id": 2,
+      "name": "GHAZAL By RARA",
+      "price": 3199,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "",
+      "color": "",
+      "supplierName": "",
+      "sku": "",
+      "barcode": "",
+      "notes": "Top: Black Currant, Saffron · Middle: Rose · Base: Amber, Patchouli",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/ghazal-50ml.jpg"
+    },
+    {
+      "id": 3,
+      "name": "ONE DAY",
+      "price": 2999,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "",
+      "color": "",
+      "supplierName": "",
+      "sku": "",
+      "barcode": "",
+      "notes": "Citrus, Marine, Floral, Woody · Lasting 12+ Hours · Projection 4+ Hours",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/oneday-50ml.jpg"
+    },
+    {
+      "id": 4,
+      "name": "Mazdigar Da Bannugull",
+      "price": 2299,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "",
+      "color": "",
+      "supplierName": "",
+      "sku": "",
+      "barcode": "",
+      "notes": "Top: Green Mandarin, Bergamot, Marine · Heart: Rosemary, Lavender, Cypress · Base: Patchouli, Musk, Mineral Amber",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/mazdigar-50ml.jpg"
+    },
+    {
+      "id": 5,
+      "name": "Night Bloom",
+      "price": 1799,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "",
+      "color": "",
+      "supplierName": "",
+      "sku": "",
+      "barcode": "",
+      "notes": "Top: Aldehydes, Ginger, Grapefruit, Apple · Heart: Sage, Lavender, Geranium · Base: Cedar, Tonka Bean, Olibanum, Patchouli",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/nightbloom-50ml.jpg"
+    },
+    {
+      "id": 6,
+      "name": "Signature",
+      "price": 1700,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "50 ml",
+      "category": "Perfume",
+      "brand": "",
+      "color": "",
+      "supplierName": "",
+      "sku": "",
+      "barcode": "",
+      "notes": "Top: Cinnamon, Nutmeg, Cardamom, Grapefruit · Middle: Lavender · Base: Licorice, Sandalwood, Amber, Patchouli, Haitian Vetiver · Lasting 8-9 Hours",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 500,
+      "branchStocks": [
+        {
+          "branchId": 2,
+          "qty": 500
+        }
+      ],
+      "image": "assets/products/signature.png"
+    },
+    {
+      "id": 7,
+      "name": "B4 Berry Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-B4BERRY-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Top: Green Leaves, Apple · Middle: Lotus, Mimosa · Base: Musk, Cedar, Oakmoss, Amber",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-b4berry.jpg"
+    },
+    {
+      "id": 8,
+      "name": "GHAZAL Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-GHAZAL-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Top: Black Currant, Saffron · Middle: Rose · Base: Amber, Patchouli",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-ghazal.jpg"
+    },
+    {
+      "id": 9,
+      "name": "Mazdigar Da Bannugull Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-MAZDIGAR-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Top: Green Mandarin, Bergamot, Marine · Heart: Rosemary, Lavender, Cypress · Base: Patchouli, Musk, Mineral Amber",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-mazdigar.jpg"
+    },
+    {
+      "id": 10,
+      "name": "Golden Oud Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-GOLDENOUD-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Top: Orange, Cardamom, Bergamot, Green Notes, Aldehydes · Middle: Rose, Pimento, Cinnamon, Magnolia, Bay Leaf, Orchid, Hedione · Base: Agarwood (Oud), Ambergris, Vetiver, Musk, Labdanum",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-goldenoud.jpg"
+    },
+    {
+      "id": 11,
+      "name": "One Day Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-ONEDAY-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Citrus, Marine, Floral, Woody · Lasting 10+ Hours · Projection 4-5 Hours",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-oneday.jpg"
+    },
+    {
+      "id": 12,
+      "name": "Night Bloom Attar",
+      "price": 900,
+      "purchasePrice": 0,
+      "wholesalePrice": 0,
+      "franchisePrice": 0,
+      "size": "6 ml",
+      "category": "Attar",
+      "brand": "RARA",
+      "color": "",
+      "supplierName": "RARA",
+      "sku": "RARA-NIGHTBLOOM-ATTAR-6ML",
+      "barcode": "",
+      "notes": "Top: Aldehydes, Ginger, Grapefruit, Apple · Heart: Sage, Lavender, Geranium · Base: Cedar, Tonka Bean, Olibanum, Patchouli",
+      "lowThreshold": 10,
+      "status": "active",
+      "stock": 100,
+      "branchStocks": [
+        {
+          "branchId": 1,
+          "qty": 0
+        },
+        {
+          "branchId": 2,
+          "qty": 100
+        },
+        {
+          "branchId": 3,
+          "qty": 0
+        }
+      ],
+      "image": "assets/products/attar-nightbloom.jpg"
+    }
+  ],
+  "branches": [
+    {
+      "id": 1,
+      "name": "Main Warehouse",
+      "type": "warehouse",
+      "ownerName": "Zikran Zahid",
+      "phone": "03316744226",
+      "address": "rara outlet near laddy park railway road bannu city"
+    },
+    {
+      "id": 2,
+      "name": "RARA Outlet BANNU CITY Railwyroad",
+      "type": "outlet",
+      "ownerName": "Zikran Zahid",
+      "phone": "03368347648",
+      "address": "RARA Outlet Near Lady Park, Railway bannu city"
+    },
+    {
+      "id": 3,
+      "name": "RARA Township",
+      "type": "franchise",
+      "ownerName": "shahid khan",
+      "phone": "0337-59 65 366",
+      "address": "RARA Outlet 2, Khan Plaza, Link Road Chowk, Township, Bannu"
+    }
+  ],
+  "sales": [],
+  "purchases": [],
+  "customers": [],
+  "suppliers": [],
+  "expenses": [],
+  "employees": [],
+  "transfers": [],
+  "stockMovements": [],
+  "cashSessions": [],
+  "appUsers": [
+    {
+      "id": 3,
+      "name": "Zikran Zahid",
+      "username": "owner",
+      "pinHash": "9b2680285f0d118e9cd5c057a3f292083b655b9c218e7cc39896da4426cac3f7",
+      "role": "Owner",
+      "branchId": null,
+      "branchName": null,
+      "isActive": true
+    },
+    {
+      "id": 1,
+      "name": "RARA Township",
+      "username": "township",
+      "pinHash": "9b2680285f0d118e9cd5c057a3f292083b655b9c218e7cc39896da4426cac3f7",
+      "role": "Franchise",
+      "branchId": 3,
+      "branchName": "RARA Township",
+      "isActive": true
+    },
+    {
+      "id": 2,
+      "name": "Outlet Salesman",
+      "username": "salesman",
+      "pinHash": "9b2680285f0d118e9cd5c057a3f292083b655b9c218e7cc39896da4426cac3f7",
+      "role": "Salesman",
+      "branchId": 2,
+      "branchName": "RARA Outlet BANNU CITY Railwyroad",
+      "isActive": true
+    }
+  ],
+  "loginSecurity": {},
+  "settings": {
+    "businessName": "RARA Perfumes & Fashion",
+    "phone": "",
+    "address": "",
+    "defaultBranchId": 2,
+    "allowNegativeStock": false,
+    "v119FreshSeedApplied": true
+  }
+}
