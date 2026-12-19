@@ -92,6 +92,22 @@ const BACKUP_DIR = path.join(dataDir, 'backups');
 const SEED_FILE = path.join(__dirname, 'seed.json');
 const MAX_BACKUPS = 7;
 
+// Durable atomic write (power-cut fix): write temp file, fsync it to
+// physical disk BEFORE rename, rename over target, fsync folder.
+// Without fsync Windows may keep the sale only in write cache; a light
+// cut then rolls the data file back and today's sales vanish.
+function fsyncDir(dir){ try{ const fd=fs.openSync(dir,'r'); try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);} }catch(e){} }
+function writeFileDurable(file, payload){
+  const dir=path.dirname(file);
+  fs.mkdirSync(dir,{recursive:true});
+  const tmp=file+'.tmp-'+process.pid+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
+  const fd=fs.openSync(tmp,'w');
+  try{ fs.writeFileSync(fd,payload,'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp,file);
+  fsyncDir(dir);
+}
+
+
 function emptyState() {
   return {
     products: [],
@@ -350,6 +366,19 @@ const DB = {
     if (fs.existsSync(DATA_FILE)) {
       try {
         this.state = readState(DATA_FILE);
+        // Power-cut rollback guard: if .bak is a NEWER save than main
+        // (main rolled back by Windows write cache), use .bak.
+        try {
+          const bakState = readState(BAK_FILE);
+          const mainAt = Number(this.state._savedAt) || 0;
+          const bakAt = Number(bakState._savedAt) || 0;
+          if (bakAt > mainAt && (bakState.products || []).length > 0) {
+            this.state = bakState;
+            this.recoveredFromBackup = true;
+            this.loadError = 'Bijli jaane se data peeche chala gaya tha — sab se nayi copy se aaj ki sales wapas la di gayi hain.';
+            try { this._saveRecovered(); } catch (e) {}
+          }
+        } catch (e) { /* no usable .bak */ }
         // The file parses but holds no products — the 2026-11-15
         // empty-state start. v1.1.9 fresh seed FIRST (the fresh start
         // the user chose): first launch with no products becomes the
@@ -478,17 +507,13 @@ const DB = {
   save() {
     fs.mkdirSync(dataDir, { recursive: true });
     this.buildIndexes();
-    const tmpFile = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmpFile, JSON.stringify(this.state, null, 2), 'utf8');
-    // Preserve the previous good file as .bak before replacing it.
-    try {
-      if (fs.existsSync(DATA_FILE)) {
-        const prev = fs.readFileSync(DATA_FILE, 'utf8');
-        JSON.parse(prev); // only back up a file that parses
-        fs.writeFileSync(BAK_FILE, prev, 'utf8');
-      }
-    } catch (e) { /* a corrupt previous file is not worth backing up */ }
-    fs.renameSync(tmpFile, DATA_FILE);
+    this.state._savedAt = Date.now();
+    this.state._saveSeq = (Number(this.state._saveSeq) || 0) + 1;
+    const payload = JSON.stringify(this.state, null, 2);
+    // Main file first (durable), then .bak = SAME latest state (durable),
+    // so recovery after a power cut restores today's sales, not yesterday's.
+    writeFileDurable(DATA_FILE, payload);
+    try { writeFileDurable(BAK_FILE, payload); } catch (e) { /* main is durable; .bak is extra */ }
   },
 
   // Atomic write of the current state WITHOUT touching the .bak copy.
@@ -496,9 +521,11 @@ const DB = {
   // empty, and it must never become the "last good" .bak copy.
   _saveRecovered() {
     fs.mkdirSync(dataDir, { recursive: true });
-    const tmpFile = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmpFile, JSON.stringify(this.state, null, 2), 'utf8');
-    fs.renameSync(tmpFile, DATA_FILE);
+    this.state._savedAt = Date.now();
+    this.state._saveSeq = (Number(this.state._saveSeq) || 0) + 1;
+    const payload = JSON.stringify(this.state, null, 2);
+    writeFileDurable(DATA_FILE, payload);
+    try { writeFileDurable(BAK_FILE, payload); } catch (e) {}
   },
 
   nextId(collection) {
@@ -903,7 +930,7 @@ const DB = {
       let dest = file, n = 0;
       while (fs.existsSync(dest)) { n += 1; dest = path.join(BACKUP_DIR, 'rara-pos-backup-' + stamp + '-' + n + '.json'); }
       const payload = JSON.stringify(this.state, null, 2);
-      fs.writeFileSync(dest, payload, 'utf8');
+      writeFileDurable(dest, payload);
       // Verify: read it back and parse it. A backup that cannot be read
       // back is not a backup.
       const check = JSON.parse(fs.readFileSync(dest, 'utf8'));

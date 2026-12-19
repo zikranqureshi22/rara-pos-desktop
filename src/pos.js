@@ -639,7 +639,7 @@ function completeSaleInner(container) {
     const p = DB.productById ? DB.productById(it.productId) : (st.products || []).find((x) => String(x.id) === String(it.productId));
     if (p) window.App.adjustStock(p, branchId, -it.qty, 'Sale', sale.billNo);
   });
-  save();
+  try { DB.save(); } catch (e) { notify('MASLA: Sale disk par save nahi hui — bill mat dein, dobara try karein ya Owner ko batayein', 'error'); return; }
   notify('Sale kamyab — Bill ' + sale.billNo + ' (' + money(total) + ')', 'success');
   cart = []; billDiscount = 0; deliveryCharges = 0; paidAmount = ''; selectedCustomerId = ''; newCustomerName = ''; newCustomerPhone = '';
   renderPos(container);

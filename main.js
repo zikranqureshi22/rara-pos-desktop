@@ -296,6 +296,12 @@ function createWindow() {
   });
 }
 
+// Single instance: a second POS window holding old in-memory data must
+// never overwrite today's sales on save.
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+app.on('second-instance', () => {
+  if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
+});
 app.whenReady().then(() => {
   setupAutoUpdater();
   // The renderer cannot call app.getPath() itself (app lives in the
