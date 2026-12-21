@@ -49,10 +49,12 @@
       if (!products[k]) products[k] = { id: id, name: name || 'Product', qty: 0, amount: 0, returnedQty: 0, refund: 0 };
       return products[k];
     }
-    var billDiscount = 0, deliveryCharges = 0, bills = sales.length;
+    var billDiscount = 0, deliveryCharges = 0, bills = sales.length, deliveryRows = [];
     sales.forEach(function (s) {
       billDiscount += Number(s.discount) || 0;
-      deliveryCharges += Number(s.deliveryCharges) || 0;
+      var dc = Number(s.deliveryCharges) || 0;
+      deliveryCharges += dc;
+      if (dc > 0) deliveryRows.push({ billNo: s.billNo || ('R-' + String(s.id == null ? '' : s.id).padStart(4, '0')), customer: s.customerName || '', phone: s.customerPhone || '', amount: dc });
       (s.items || []).forEach(function (it) {
         var r = row(it.productId, it.productName || it.name);
         r.qty += itemQty(it);
@@ -115,7 +117,7 @@
       branchName: all ? 'All Branches' : (branch ? branch.name : String(branchId)),
       branchAddress: branch ? (branch.address || '') : '',
       bills: bills, productRows: productRows, productTotal: productTotal, totalQty: totalQty,
-      billDiscount: billDiscount, deliveryCharges: deliveryCharges,
+      billDiscount: billDiscount, deliveryCharges: deliveryCharges, deliveryRows: deliveryRows,
       returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
       stockRows: stockRows
     };
@@ -133,6 +135,9 @@
     var stockRows = r.stockRows.map(function (s, i) {
       return '<tr><td>' + (i + 1) + '</td><td>' + esc(s.name) + '</td><td class="n">' + s.start + '</td><td class="n">' + s.sold + '</td><td class="n">' + s.returned + '</td><td class="n">' + (s.other > 0 ? '+' : '') + s.other + '</td><td class="n"><b>' + s.remaining + '</b></td></tr>';
     }).join('') || '<tr><td colspan="7" class="c">Stock record nahi hai.</td></tr>';
+    var deliverySection = '<h2>Delivery Charges</h2><table><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th class="n">Delivery Charges</th></tr></thead><tbody>' +
+      ((r.deliveryRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.billNo) + '</td><td>' + esc(x.customer || '-') + (x.phone ? ' <span class="muted">(' + esc(x.phone) + ')</span>' : '') + '</td><td class="n">' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="c">Is din delivery charges nahi liye gaye.</td></tr>') +
+      '<tr class="tot"><td colspan="3">Total Delivery Charges</td><td class="n">' + esc(money(r.deliveryCharges)) + '</td></tr></tbody></table>';
     var niceDate = new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>RARA Daily Sales Report ' + esc(r.date) + '</title><style>' +
       'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px} .head{text-align:center;border-bottom:3px double #111;padding-bottom:12px}' +
@@ -149,7 +154,7 @@
       '<h1>Daily Outlet Sales Report</h1><div class="meta">' + esc(r.branchName) + ' &nbsp;|&nbsp; ' + esc(niceDate) + ' &nbsp;|&nbsp; ' + r.bills + ' bill(s)</div>' +
       '<h2>Product-wise Sale</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty Sold</th><th class="n">Amount</th></tr></thead><tbody>' + prodRows +
       '<tr class="tot"><td colspan="2">Total</td><td class="n">' + r.totalQty + '</td><td class="n">' + esc(money(r.productTotal)) + '</td></tr></tbody></table>' +
-      retSection +
+      retSection + deliverySection +
       '<div class="grand">' +
       (r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
       (r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
@@ -164,6 +169,8 @@
   function summaryText(r) {
     var lines = ['RARA Daily Sales Report', r.branchName + ' — ' + r.date, 'Bills: ' + r.bills];
     r.productRows.forEach(function (p, i) { lines.push((i + 1) + '. ' + p.name + ' — ' + p.qty + ' pcs — ' + money(p.amount)); });
+    lines.push('Delivery Charges Total: ' + money(r.deliveryCharges));
+    (r.deliveryRows || []).forEach(function (x) { lines.push('  ' + x.billNo + (x.customer ? ' (' + x.customer + ')' : '') + ' — ' + money(x.amount)); });
     if (r.refundTotal) lines.push('Returns refund: -' + money(r.refundTotal));
     lines.push('Grand Total: ' + money(r.grandTotal));
     lines.push('(PDF file Downloads mein save hai, yahan attach kar dein)');
@@ -179,7 +186,7 @@
 
     containerEl.innerHTML = '<h2>Daily Sales Report</h2>' +
       '<div class="card"><div class="form-row">' +
-      '<label>Date <input type="date" id="dr-date" value="' + esc(dateVal) + '"></label>' +
+      '<label>Date (ek click mein calendar khulega) <input type="date" id="dr-date" value="' + esc(dateVal) + '" style="font-size:18px;padding:10px;cursor:pointer;min-width:210px"></label>' +
       (isOwner
         ? '<label>Branch <select id="dr-branch"><option value="all">All Branches</option>' + (st.branches || []).map(function (b) { return '<option value="' + esc(b.id) + '"' + (String(b.id) === String(branchVal) ? ' selected' : '') + '>' + esc(b.name) + '</option>'; }).join('') + '</select></label>'
         : '<label>Branch <input type="text" disabled value="' + esc(((st.branches || []).find(function (b) { return String(b.id) === String(branchVal); }) || {}).name || branchVal) + '"></label>') +
@@ -189,7 +196,7 @@
       '<button class="btn btn-whatsapp" id="dr-wa">WhatsApp par Bhejein (Owner)</button>' +
       '<button class="btn" id="dr-print">Print</button></div>' +
       '<p class="muted">WhatsApp par summary text jayega; PDF file pehle save karke WhatsApp mein khud attach karni hogi.</p></div>' +
-      '<div id="dr-result"></div>';
+      '<div id="dr-delivery"></div><div id="dr-result"></div>';
 
     function current() {
       var d = containerEl.querySelector('#dr-date').value || todayIso();
@@ -200,12 +207,24 @@
     function draw() {
       var r = current();
       containerEl._drLast = r;
+      var open = !!containerEl._drDeliveryOpen;
+      containerEl.querySelector('#dr-delivery').innerHTML =
+        '<div class="card"><button class="btn" id="dr-delivery-toggle" style="width:100%;text-align:left;font-size:16px;padding:14px">Delivery Charges — Total: <b>' + esc(money(r.deliveryCharges)) + '</b> &nbsp; ' + (open ? '▲ bill-wise chhupayein' : '▼ bill-wise dekhein (click karein)') + '</button>' +
+        (open ? '<table style="width:100%;margin-top:10px"><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th style="text-align:right">Delivery Charges</th></tr></thead><tbody>' +
+          ((r.deliveryRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.billNo) + '</td><td>' + esc(x.customer || '-') + (x.phone ? ' (' + esc(x.phone) + ')' : '') + '</td><td style="text-align:right">' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="4">Is din delivery charges nahi liye gaye.</td></tr>') +
+          '<tr><td colspan="3"><b>Total</b></td><td style="text-align:right"><b>' + esc(money(r.deliveryCharges)) + '</b></td></tr></tbody></table>' : '') + '</div>';
+      containerEl.querySelector('#dr-delivery-toggle').addEventListener('click', function () { containerEl._drDeliveryOpen = !containerEl._drDeliveryOpen; draw(); });
       var frame = '<iframe id="dr-frame" style="width:100%;height:720px;border:1px solid #888;background:#fff;border-radius:8px"></iframe>';
       containerEl.querySelector('#dr-result').innerHTML = frame;
       var doc = containerEl.querySelector('#dr-frame').contentWindow.document;
       doc.open(); doc.write(buildReportHtml(r)); doc.close();
     }
     draw();
+    var dateInput = containerEl.querySelector('#dr-date');
+    dateInput.addEventListener('click', function () { try { if (dateInput.showPicker) dateInput.showPicker(); } catch (e) {} });
+    dateInput.addEventListener('change', draw);
+    var branchSel = containerEl.querySelector('#dr-branch');
+    if (branchSel) branchSel.addEventListener('change', draw);
     containerEl.querySelector('#dr-run').addEventListener('click', draw);
     containerEl.querySelector('#dr-print').addEventListener('click', function () {
       draw();
