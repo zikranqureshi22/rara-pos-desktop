@@ -100,6 +100,26 @@
     var totalQty = productRows.reduce(function (a, r) { return a + r.qty; }, 0);
     var grandTotal = productTotal - billDiscount + deliveryCharges - refundTotal;
 
+    // Expenses us din ke (paisa kahan gaya): title/category/method/branch.
+    // Category-wise grouping bhi, taake do jagah/category alag nazar aayein.
+    var expenseRows = (st.expenses || []).filter(function (e) {
+      return branchOk(e) && isoDay(e.date) === dateISO;
+    }).map(function (e) {
+      var br = (st.branches || []).find(function (b) { return String(b.id) === String(e.branchId); });
+      return { title: e.title || 'Expense', category: e.category || 'Other', amount: Number(e.amount) || 0,
+        method: e.method || e.paymentMethod || '', description: e.description || '',
+        branchName: e.branchName || (br ? br.name : '') };
+    }).sort(function (a, b) { return String(a.category).localeCompare(String(b.category)) || b.amount - a.amount; });
+    var expensesTotal = expenseRows.reduce(function (a, e) { return a + e.amount; }, 0);
+    var expenseByCategory = [];
+    expenseRows.forEach(function (e) {
+      var g = expenseByCategory.find(function (x) { return x.category === e.category; });
+      if (!g) { g = { category: e.category, amount: 0, count: 0 }; expenseByCategory.push(g); }
+      g.amount += e.amount; g.count++;
+    });
+    expenseByCategory.sort(function (a, b) { return b.amount - a.amount; });
+    var netAfterExpenses = grandTotal - expensesTotal;
+
     // Stock summary for every product (start / sold-net / other movements / remaining).
     var movements = (st.stockMovements || []).filter(branchOk);
     var stockRows = (st.products || []).map(function (p) {
@@ -130,6 +150,8 @@
       bills: bills, productRows: productRows, productTotal: productTotal, totalQty: totalQty,
       billDiscount: billDiscount, deliveryCharges: deliveryCharges, deliveryRows: deliveryRows,
       returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
+      expenseRows: expenseRows, expensesTotal: expensesTotal,
+      expenseByCategory: expenseByCategory, netAfterExpenses: netAfterExpenses,
       stockRows: stockRows
     };
   }
@@ -149,6 +171,11 @@
     var deliverySection = !ownerView ? '' : '<h2>Delivery Charges</h2><table><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th class="n">Delivery Charges</th></tr></thead><tbody>' +
       ((r.deliveryRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.billNo) + '</td><td>' + esc(x.customer || '-') + (x.phone ? ' <span class="muted">(' + esc(x.phone) + ')</span>' : '') + '</td><td class="n">' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="c">Is din delivery charges nahi liye gaye.</td></tr>') +
       '<tr class="tot"><td colspan="3">Total Delivery Charges</td><td class="n">' + esc(money(r.deliveryCharges)) + '</td></tr></tbody></table>';
+    var expenseSection = !ownerView ? '' : '<h2>Expenses (Paisa Kahan Gaya)</h2>' +
+      ((r.expenseByCategory || []).length ? '<p class="muted">Category-wise: ' + r.expenseByCategory.map(function (g) { return esc(g.category) + ': <b>' + esc(money(g.amount)) + '</b>'; }).join(' &nbsp;|&nbsp; ') + '</p>' : '') +
+      '<table><thead><tr><th>#</th><th>Title</th><th>Category</th><th>Method</th><th class="n">Amount</th></tr></thead><tbody>' +
+      ((r.expenseRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.title) + (x.description ? ' <span class="muted">(' + esc(x.description) + ')</span>' : '') + (x.branchName ? ' <span class="muted">— ' + esc(x.branchName) + '</span>' : '') + '</td><td>' + esc(x.category) + '</td><td>' + esc(x.method || '-') + '</td><td class="n">-' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="5" class="c">Is din koi expense nahi hua.</td></tr>') +
+      '<tr class="tot"><td colspan="4">Total Expenses</td><td class="n">-' + esc(money(r.expensesTotal || 0)) + '</td></tr></tbody></table>';
     var niceDate = new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     return '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>RARA Daily Sales Report ' + esc(r.date) + '</title><style>' +
       'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px} .head{text-align:center;border-bottom:3px double #111;padding-bottom:12px}' +
@@ -165,12 +192,13 @@
       '<h1>Daily Outlet Sales Report</h1><div class="meta">' + esc(r.branchName) + ' &nbsp;|&nbsp; ' + esc(niceDate) + ' &nbsp;|&nbsp; ' + r.bills + ' bill(s)</div>' +
       '<h2>Product-wise Sale</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Qty Sold</th><th class="n">Amount</th></tr></thead><tbody>' + prodRows +
       '<tr class="tot"><td colspan="2">Total</td><td class="n">' + r.totalQty + '</td><td class="n">' + esc(money(r.productTotal)) + '</td></tr></tbody></table>' +
-      retSection + deliverySection +
+      retSection + deliverySection + expenseSection +
       '<div class="grand">' +
       (ownerView && r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
       (ownerView && r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
       (r.refundTotal ? 'Returns Refund: -' + esc(money(r.refundTotal)) + '<br>' : '') +
-      '<b>Grand Total: ' + esc(money(r.grandTotal)) + '</b></div>' +
+      '<b>Grand Total: ' + esc(money(r.grandTotal)) + '</b>' +
+      (ownerView ? '<br>Expenses: -' + esc(money(r.expensesTotal || 0)) + '<br><b>Net (Expenses ke baad): ' + esc(money(r.netAfterExpenses != null ? r.netAfterExpenses : r.grandTotal)) + '</b>' : '') + '</div>' +
       '<h2>Stock Summary</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Din Start Qty</th><th class="n">Sold</th><th class="n">Returned</th><th class="n">Stock In/Out</th><th class="n">Baqi Qty</th></tr></thead><tbody>' + stockRows + '</tbody></table>' +
       '<p class="muted">Din Start Qty aur Baqi Qty stock movement record se nikali gayi hain (Start − Sold + Returned + Stock In/Out = Baqi).</p>' +
       '<div class="foot">RARA — Fragrance / Fashions &nbsp;|&nbsp; WhatsApp: 0336 8347648 &nbsp;|&nbsp; Report bani: ' + esc(new Date().toLocaleString('en-GB')) + '</div>' +
@@ -182,10 +210,58 @@
     r.productRows.forEach(function (p, i) { lines.push((i + 1) + '. ' + p.name + ' — ' + p.qty + ' pcs — ' + money(p.amount)); });
     if (ownerView) lines.push('Delivery Charges Total: ' + money(r.deliveryCharges));
     (ownerView ? (r.deliveryRows || []) : []).forEach(function (x) { lines.push('  ' + x.billNo + (x.customer ? ' (' + x.customer + ')' : '') + ' — ' + money(x.amount)); });
+    if (ownerView && r.billDiscount) lines.push('Discount Total: -' + money(r.billDiscount));
     if (r.refundTotal) lines.push('Returns refund: -' + money(r.refundTotal));
+    (r.returnRows || []).forEach(function (x) { lines.push('  Return: ' + x.name + ' x' + x.qty + ' — -' + money(x.refund) + ' (' + x.billNo + ')'); });
     lines.push('Grand Total: ' + money(r.grandTotal));
+    if (ownerView) {
+      lines.push('Expenses Total: -' + money(r.expensesTotal || 0));
+      (r.expenseRows || []).forEach(function (x) { lines.push('  ' + x.title + ' (' + x.category + (x.method ? ', ' + x.method : '') + ') — -' + money(x.amount)); });
+      lines.push('Net (Expenses ke baad): ' + money(r.netAfterExpenses != null ? r.netAfterExpenses : r.grandTotal));
+    }
     lines.push('(PDF file Downloads mein save hai, yahan attach kar dein)');
     return lines.join('\n');
+  }
+
+  /* Thermal (XP-D1, 72mm) bill-style Daily Report — same r-* classes and
+     measured-height print path as the sales bill (pos.js printReceiptHtml). */
+  function buildThermalHtml(r, opts) { var ownerView = !!(opts && opts.owner);
+    function line(label, val, bold) { return '<tr><td' + (bold ? ' class="r-bold"' : '') + '>' + label + '</td><td class="r-right' + (bold ? ' r-bold' : '') + '">' + val + '</td></tr>'; }
+    var niceDate = new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    var prod = r.productRows.map(function (p, i) {
+      return '<tr><td>' + (i + 1) + '. ' + esc(p.name) + '<br><small>Qty: ' + p.qty + '</small></td><td class="r-right">' + esc(money(p.amount)) + '</td></tr>';
+    }).join('') || '<tr><td colspan="2" class="r-center">Is din koi sale nahi hui.</td></tr>';
+    var rets = r.returnRows.length
+      ? '<div class="r-line"></div><div class="r-bold">Returns</div><table>' +
+        r.returnRows.map(function (x) { return '<tr><td>' + esc(x.name) + ' x' + x.qty + '<br><small>' + esc(x.billNo) + '</small></td><td class="r-right">-' + esc(money(x.refund)) + '</td></tr>'; }).join('') +
+        line('Total Refund', '-' + esc(money(r.refundTotal)), true) + '</table>'
+      : '';
+    var exps = !ownerView ? '' : '<div class="r-line"></div><div class="r-bold">Expenses (Paisa Kahan Gaya)</div>' +
+      ((r.expenseByCategory || []).length ? '<div><small>Category-wise: ' + r.expenseByCategory.map(function (g) { return esc(g.category) + ': ' + esc(money(g.amount)); }).join(' | ') + '</small></div>' : '') +
+      '<table>' + ((r.expenseRows || []).map(function (x) { return '<tr><td>' + esc(x.title) + '<br><small>' + esc(x.category) + (x.method ? ' — ' + esc(x.method) : '') + '</small></td><td class="r-right">-' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="2" class="r-center">Is din koi expense nahi hua.</td></tr>') +
+      line('Total Expenses', '-' + esc(money(r.expensesTotal || 0)), true) + '</table>';
+    return (LOGO ? '<div class="r-center"><img class="r-logo" src="' + LOGO + '" alt="RARA"></div>' : '<div class="r-center r-bold">RARA</div>') +
+      '<div class="r-center">Fragrance / Fashions</div>' +
+      (r.branchAddress ? '<div class="r-center">' + esc(r.branchAddress) + '</div>' : '') +
+      '<div class="r-line"></div>' +
+      '<div class="r-center r-bold">DAILY SALES REPORT</div>' +
+      '<div>Branch: ' + esc(r.branchName) + '</div>' +
+      '<div>Date: ' + esc(niceDate) + '</div>' +
+      '<div>Bills: ' + r.bills + '</div>' +
+      '<div class="r-line"></div><table>' + prod +
+      line('Total Qty', String(r.totalQty), true) +
+      line('Product Total', esc(money(r.productTotal)), true) + '</table>' +
+      rets + exps +
+      '<div class="r-line"></div><table>' +
+      (ownerView && r.billDiscount ? line('Discount', '-' + esc(money(r.billDiscount))) : '') +
+      (ownerView && r.deliveryCharges ? line('Delivery Charges', '+' + esc(money(r.deliveryCharges))) : '') +
+      (r.refundTotal ? line('Returns Refund', '-' + esc(money(r.refundTotal))) : '') +
+      line('GRAND TOTAL', esc(money(r.grandTotal)), true) +
+      (ownerView ? line('Expenses', '-' + esc(money(r.expensesTotal || 0))) +
+        line('NET (Expenses ke baad)', esc(money(r.netAfterExpenses != null ? r.netAfterExpenses : r.grandTotal)), true) : '') +
+      '</table><div class="r-line"></div>' +
+      '<div class="r-center">RARA — Fragrance / Fashions</div>' +
+      '<div class="r-center">WhatsApp: 0336 8347648</div>';
   }
 
   function render(containerEl) {
@@ -205,7 +281,8 @@
       '<button class="btn btn-primary" id="dr-run">Report Banayein</button>' +
       '<button class="btn" id="dr-pdf">PDF File Save Karein (Downloads)</button>' +
       '<button class="btn btn-whatsapp" id="dr-wa">WhatsApp par Bhejein (Owner)</button>' +
-      '<button class="btn" id="dr-print">Print</button></div>' +
+      '<button class="btn" id="dr-print">Print</button>' +
+      '<button class="btn" id="dr-thermal">Thermal Print (XP-D1 Bill)</button></div>' +
       '<p class="muted">WhatsApp par summary text jayega; PDF file pehle save karke WhatsApp mein khud attach karni hogi.</p></div>' +
       '<div id="dr-delivery"></div><div id="dr-result"></div>';
 
@@ -242,6 +319,12 @@
       var w = containerEl.querySelector('#dr-frame').contentWindow;
       w.focus(); w.print();
     });
+    containerEl.querySelector('#dr-thermal').addEventListener('click', function () {
+      var r = current();
+      var html = buildThermalHtml(r, { owner: isOwner });
+      if (window.App && App.printReceiptHtml) App.printReceiptHtml(html);
+      else { var w = window.open('', '_blank'); if (w) { w.document.write('<div style="width:72mm;font-family:Arial">' + html + '</div>'); w.document.close(); w.focus(); w.print(); } }
+    });
     containerEl.querySelector('#dr-wa').addEventListener('click', function () {
       var r = current();
       var url = 'https://wa.me/' + OWNER_WHATSAPP + '?text=' + encodeURIComponent(summaryText(r, { owner: isOwner }));
@@ -272,6 +355,6 @@
 
   if (typeof window !== 'undefined' && window.Screens) window.Screens['daily-report'] = render;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { computeDailyReport: computeDailyReport, buildReportHtml: buildReportHtml, summaryText: summaryText };
+    module.exports = { computeDailyReport: computeDailyReport, buildReportHtml: buildReportHtml, buildThermalHtml: buildThermalHtml, summaryText: summaryText };
   }
 })();
