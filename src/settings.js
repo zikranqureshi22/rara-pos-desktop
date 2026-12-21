@@ -64,6 +64,20 @@
       '<button class="btn btn-primary" id="upd-restart" style="display:none">Restart Karein aur Update Lagayein</button>' +
       '<p style="font-size:12px;opacity:.75">Token kaise banayein (sirf ek dafa): GitHub kholein → apni photo → Settings → Developer settings → Personal access tokens → Fine-grained tokens → "Generate new token" → sirf <b>rara-pos-desktop</b> repo select karein → Permissions me <b>Contents: Read-only</b> dein → token banayein aur yahan dalein. Token sirf is laptop par save hota hai, kahin aur nahi jata, aur GitHub se kabhi bhi revoke/rotate kar sakte hain. Token ke baghair update check nahi chalega — app phir bhi normal kaam karega.</p></div>';
   }
+
+  // Live Report (CEO iPhone app): report private GitHub repo mein sync
+  // hoti hai, CEO iPhone app se live dekhta hai. Token yahan daalta hai,
+  // sirf laptop par rehta hai, kabhi nazar nahi aata.
+  function liveSyncCardHtml() {
+    return '<div class="card" style="margin-top:12px"><h3>Live Report — iPhone par Live Dekhein (CEO)</h3>' +
+      '<p>Har sale ke baad report khud iPhone app mein update ho jayegi — sale, return, discount, delivery, expenses sab live. Sirf aap (CEO) token se dekh sakenge.</p>' +
+      '<p>Status: <b id="live-status">…</b> &nbsp;|&nbsp; Aakhri sync: <b id="live-last">…</b></p>' +
+      '<div class="form-row"><label>Live Report Token (sirf ek dafa, Owner) <input type="password" id="live-token" autocomplete="off" placeholder="Token yahan dalein — save ke baad nazar nahi aayega"></label></div>' +
+      '<button class="btn btn-primary" id="live-save-token">Token Save Karein</button> ' +
+      '<button class="btn" id="live-clear-token">Token Hatayein</button> ' +
+      '<button class="btn" id="live-sync-now">Abhi Sync Karein</button>' +
+      '<p style="font-size:12px;opacity:.75">Token kaise banayein: GitHub → apni photo → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token → sirf <b>rara-live-report</b> (private repo) select karein → Permissions: <b>Contents: Read and write</b> → token yahan dalein, aur wohi token iPhone app mein ek dafa dalein. Token chat mein kabhi na bhejein.</p></div>';
+  }
   // Thermal printer (v1.1.2): the Owner picks the receipt printer once.
   // Bills print on it with the measured receipt height, so the roll
   // stops after the bill instead of feeding a full page. No printer
@@ -124,7 +138,7 @@
       '<p style="font-size:12px;opacity:.75">Session Timeout: itne minute tak koi activity na ho to app lock ho jayega aur PIN dobara mangega (data aur branch waisi ki waisi rehti hai). 1 minute pehle warning notice aata hai.</p>' +
       '<p style="font-size:12px;opacity:.75">Live Background: ON ho to Dark theme me video background chalta hai; OFF ho to plain dark background rehta hai aur video pause ho jata hai. Light theme me video kabhi nahi chalta.</p>' +
       '<button class="btn btn-primary" id="st-save-defaults">Save Defaults</button></div>' +
-      backupCardHtml() + printerCardHtml() + updatesCardHtml() + dataCheckHtml();
+      backupCardHtml() + printerCardHtml() + updatesCardHtml() + liveSyncCardHtml() + dataCheckHtml();
 
     containerEl.querySelector('#st-save-business').addEventListener('click', function () {
       var name = val('st-name', containerEl).trim();
@@ -212,6 +226,48 @@
       });
       try { if (window.App && App.renderUpdateStatus) App.renderUpdateStatus(); } catch (e) { /* ignore */ }
       try { if (window.App && App._refreshUpdateState) App._refreshUpdateState(); } catch (e) { /* ignore */ }
+    })();
+
+    (function wireLiveSync() {
+      var ipc = null;
+      try { ipc = require('electron').ipcRenderer; } catch (e) { ipc = null; }
+      function refresh() {
+        if (!ipc) return;
+        ipc.invoke('live-sync-status').then(function (st) {
+          var a = containerEl.querySelector('#live-status'), b = containerEl.querySelector('#live-last');
+          if (a) a.textContent = st.hasToken ? (st.status === 'ok' ? 'Live hai' : 'Token save hai') : 'Token nahi dala';
+          if (b) b.textContent = st.lastSync ? new Date(st.lastSync).toLocaleString('en-GB') : 'abhi tak nahi';
+        }).catch(function () {});
+      }
+      refresh();
+      var saveBtn = containerEl.querySelector('#live-save-token');
+      if (saveBtn) saveBtn.addEventListener('click', function () {
+        var input = containerEl.querySelector('#live-token');
+        var t = input ? input.value.trim() : '';
+        if (!t) { notify('Pehle token dalein', 'warning'); return; }
+        try { if (ipc) ipc.send('live-sync-save-token', t); } catch (e) { notify('Token save nahi ho saka', 'error'); return; }
+        if (input) input.value = '';
+        notify('Token save ho gaya — ab sync kar raha hoon', 'success');
+        setTimeout(function () {
+          if (window.LiveSync) window.LiveSync.syncNow(true).then(function (res) {
+            notify(res && res.ok ? 'Live Report iPhone app mein bhej di gayi' : ('Masla: ' + ((res && res.error) || 'sync nahi ho saka')), res && res.ok ? 'success' : 'error');
+            refresh();
+          });
+        }, 300);
+      });
+      var clearBtn = containerEl.querySelector('#live-clear-token');
+      if (clearBtn) clearBtn.addEventListener('click', function () {
+        try { if (ipc) ipc.send('live-sync-clear-token'); } catch (e) {}
+        notify('Token hata diya — Live Report sync band', 'info'); refresh();
+      });
+      var nowBtn = containerEl.querySelector('#live-sync-now');
+      if (nowBtn) nowBtn.addEventListener('click', function () {
+        if (!window.LiveSync) { notify('Sync available nahi', 'error'); return; }
+        window.LiveSync.syncNow(true).then(function (res) {
+          notify(res && res.ok ? 'Live Report bhej di gayi' : ('Masla: ' + ((res && res.error) || 'sync nahi ho saka')), res && res.ok ? 'success' : 'error');
+          refresh();
+        });
+      });
     })();
     // Printer card: load the system printer list, save the Owner's
     // pick in settings.printerName, and test-print on it. Works even

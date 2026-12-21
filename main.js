@@ -302,8 +302,76 @@ if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', () => {
   if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
 });
+
+// ---------------------------------------------------------------------------
+// Live Report sync (CEO iPhone app): report snapshot private GitHub repo
+// zikranqureshi22/rara-live-report (live-report.json) mein jata hai.
+// Token Owner Settings mein daalta hai, sirf <userData>/live-sync-token.json
+// mein rehta hai, renderer ko kabhi wapas nahi milta. Repo PRIVATE hona
+// zaroori hai — public repo mein sale data kabhi nahi bhejna.
+// ---------------------------------------------------------------------------
+const LIVE_OWNER = 'zikranqureshi22';
+const LIVE_REPO = 'rara-live-report';
+const LIVE_FILE = 'live-report.json';
+let liveSyncState = { lastSync: null, status: 'idle' };
+function liveTokenPath() { return path.join(app.getPath('userData'), 'live-sync-token.json'); }
+function readLiveToken() {
+  try { const t = JSON.parse(fs.readFileSync(liveTokenPath(), 'utf8')).token; return (typeof t === 'string' && t.trim()) ? t.trim() : null; }
+  catch (e) { return null; }
+}
+function ghRequest(method, apiPath, token, body) {
+  return new Promise((resolve) => {
+    const https = require('https');
+    const data = body ? JSON.stringify(body) : null;
+    const req = https.request({ hostname: 'api.github.com', path: apiPath, method,
+      headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
+        'User-Agent': 'RARA-POS', 'X-GitHub-Api-Version': '2022-11-28',
+        ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } },
+      (res) => { let buf = ''; res.on('data', (c) => { buf += c; }); res.on('end', () => {
+        let json = null; try { json = JSON.parse(buf); } catch (e) {}
+        resolve({ status: res.statusCode, json });
+      }); });
+    req.on('error', () => resolve({ status: 0, json: null }));
+    req.setTimeout(20000, () => { req.destroy(); resolve({ status: 0, json: null }); });
+    if (data) req.write(data);
+    req.end();
+  });
+}
+async function pushLiveSnapshot(snapshot) {
+  const token = readLiveToken();
+  if (!token) { liveSyncState.status = 'no-token'; return { ok: false, error: 'Live Report token nahi hai — Settings mein dalein' }; }
+  // Safety: repo private confirm kiye baghair data nahi bhejna.
+  const repo = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}`, token);
+  if (repo.status === 404) { liveSyncState.status = 'error'; return { ok: false, error: 'rara-live-report private repo nahi mila — pehle GitHub par private repo banayein' }; }
+  if (repo.status !== 200 || !repo.json) { liveSyncState.status = 'offline'; return { ok: false, error: 'Internet nahi hai — baad mein khud bhej dega' }; }
+  if (!repo.json.private) { liveSyncState.status = 'error'; return { ok: false, error: 'Repo public hai — data nahi bheja. Repo ko PRIVATE karein' }; }
+  const cur = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token);
+  const body = { message: 'Live report ' + new Date().toISOString(),
+    content: Buffer.from(JSON.stringify(snapshot), 'utf8').toString('base64') };
+  if (cur.status === 200 && cur.json && cur.json.sha) body.sha = cur.json.sha;
+  const put = await ghRequest('PUT', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token, body);
+  if (put.status === 200 || put.status === 201) {
+    liveSyncState = { lastSync: new Date().toISOString(), status: 'ok' };
+    return { ok: true, lastSync: liveSyncState.lastSync };
+  }
+  liveSyncState.status = 'error';
+  return { ok: false, error: put.status === 401 || put.status === 403 ? 'Token ghalat hai ya permission nahi — Contents Read and write dein' : 'Sync nahi ho saka — dobara koshish karein' };
+}
+function setupLiveSync() {
+  ipcMain.handle('live-sync-status', () => ({ hasToken: !!readLiveToken(), lastSync: liveSyncState.lastSync, status: liveSyncState.status, repo: LIVE_OWNER + '/' + LIVE_REPO }));
+  ipcMain.on('live-sync-save-token', (_e, token) => {
+    if (typeof token === 'string' && token.trim()) fs.writeFileSync(liveTokenPath(), JSON.stringify({ token: token.trim() }), 'utf8');
+  });
+  ipcMain.on('live-sync-clear-token', () => { try { fs.unlinkSync(liveTokenPath()); } catch (e) {} });
+  ipcMain.handle('live-sync-push', async (_e, snapshot) => {
+    if (!snapshot || typeof snapshot !== 'object') return { ok: false, error: 'report khaali hai' };
+    return pushLiveSnapshot(snapshot);
+  });
+}
+
 app.whenReady().then(() => {
   setupAutoUpdater();
+  setupLiveSync();
   // The renderer cannot call app.getPath() itself (app lives in the
   // main process), so hand it the data folder through the environment
   // before the window is created — src/db.js reads RARA_DATA_DIR

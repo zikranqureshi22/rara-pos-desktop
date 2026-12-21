@@ -49,9 +49,11 @@
       if (!products[k]) products[k] = { id: id, name: name || 'Product', qty: 0, amount: 0, returnedQty: 0, refund: 0 };
       return products[k];
     }
-    var billDiscount = 0, deliveryCharges = 0, bills = sales.length, deliveryRows = [];
+    var billDiscount = 0, deliveryCharges = 0, bills = sales.length, deliveryRows = [], discountRows = [];
     sales.forEach(function (s) {
+      var disc = (Number(s.discount) || 0) + (s.items || []).reduce(function (a, it) { return a + itemDiscount(it); }, 0);
       billDiscount += Number(s.discount) || 0;
+      if (disc > 0) discountRows.push({ billNo: s.billNo || ('R-' + String(s.id == null ? '' : s.id).padStart(4, '0')), customer: s.customerName || '', phone: s.customerPhone || '', amount: disc });
       var dc = Number(s.deliveryCharges) || 0;
       deliveryCharges += dc;
       if (dc > 0) deliveryRows.push({ billNo: s.billNo || ('R-' + String(s.id == null ? '' : s.id).padStart(4, '0')), customer: s.customerName || '', phone: s.customerPhone || '', amount: dc });
@@ -148,7 +150,7 @@
       branchName: all ? 'All Branches' : (branch ? branch.name : String(branchId)),
       branchAddress: branch ? (branch.address || '') : '',
       bills: bills, productRows: productRows, productTotal: productTotal, totalQty: totalQty,
-      billDiscount: billDiscount, deliveryCharges: deliveryCharges, deliveryRows: deliveryRows,
+      billDiscount: billDiscount, discountRows: discountRows, deliveryCharges: deliveryCharges, deliveryRows: deliveryRows,
       returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
       expenseRows: expenseRows, expensesTotal: expensesTotal,
       expenseByCategory: expenseByCategory, netAfterExpenses: netAfterExpenses,
