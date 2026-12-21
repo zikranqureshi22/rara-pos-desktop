@@ -123,7 +123,7 @@
     };
   }
 
-  function buildReportHtml(r) {
+  function buildReportHtml(r, opts) { var ownerView = !!(opts && opts.owner);
     var prodRows = r.productRows.map(function (p, i) {
       return '<tr><td>' + (i + 1) + '</td><td>' + esc(p.name) + '</td><td class="n">' + p.qty + '</td><td class="n">' + esc(money(p.amount)) + '</td></tr>';
     }).join('') || '<tr><td colspan="4" class="c">Is din koi sale nahi hui.</td></tr>';
@@ -135,7 +135,7 @@
     var stockRows = r.stockRows.map(function (s, i) {
       return '<tr><td>' + (i + 1) + '</td><td>' + esc(s.name) + '</td><td class="n">' + s.start + '</td><td class="n">' + s.sold + '</td><td class="n">' + s.returned + '</td><td class="n">' + (s.other > 0 ? '+' : '') + s.other + '</td><td class="n"><b>' + s.remaining + '</b></td></tr>';
     }).join('') || '<tr><td colspan="7" class="c">Stock record nahi hai.</td></tr>';
-    var deliverySection = '<h2>Delivery Charges</h2><table><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th class="n">Delivery Charges</th></tr></thead><tbody>' +
+    var deliverySection = !ownerView ? '' : '<h2>Delivery Charges</h2><table><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th class="n">Delivery Charges</th></tr></thead><tbody>' +
       ((r.deliveryRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.billNo) + '</td><td>' + esc(x.customer || '-') + (x.phone ? ' <span class="muted">(' + esc(x.phone) + ')</span>' : '') + '</td><td class="n">' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="4" class="c">Is din delivery charges nahi liye gaye.</td></tr>') +
       '<tr class="tot"><td colspan="3">Total Delivery Charges</td><td class="n">' + esc(money(r.deliveryCharges)) + '</td></tr></tbody></table>';
     var niceDate = new Date(r.date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -143,7 +143,7 @@
       'body{font-family:Arial,Helvetica,sans-serif;color:#111;margin:32px} .head{text-align:center;border-bottom:3px double #111;padding-bottom:12px}' +
       '.head img{max-height:64px} .brand{font-size:30px;letter-spacing:6px;font-weight:700} .sub{font-size:13px;letter-spacing:2px}' +
       'h1{font-size:19px;text-align:center;margin:16px 0 4px} .meta{text-align:center;color:#444;font-size:13px;margin-bottom:14px}' +
-      'h2{font-size:15px;margin:20px 0 6px} table{width:100%;border-collapse:collapse;font-size:13px}' +
+      'h2{font-size:15px;margin:20px 0 6px} table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;border:1px solid #bbb;border-radius:16px;overflow:hidden} .grand{border-radius:16px}' +
       'th,td{border:1px solid #bbb;padding:6px 8px;text-align:left} th{background:#111;color:#fff} .n{text-align:right} .c{text-align:center;color:#555}' +
       '.tot td{font-weight:700;background:#eee} .grand{margin-top:18px;border:2px solid #111;padding:12px;text-align:right;font-size:17px}' +
       '.muted{color:#666;font-size:11px} .foot{margin-top:22px;text-align:center;color:#666;font-size:11px}' +
@@ -156,8 +156,8 @@
       '<tr class="tot"><td colspan="2">Total</td><td class="n">' + r.totalQty + '</td><td class="n">' + esc(money(r.productTotal)) + '</td></tr></tbody></table>' +
       retSection + deliverySection +
       '<div class="grand">' +
-      (r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
-      (r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
+      (ownerView && r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
+      (ownerView && r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
       (r.refundTotal ? 'Returns Refund: -' + esc(money(r.refundTotal)) + '<br>' : '') +
       '<b>Grand Total: ' + esc(money(r.grandTotal)) + '</b></div>' +
       '<h2>Stock Summary</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Din Start Qty</th><th class="n">Sold</th><th class="n">Returned</th><th class="n">Stock In/Out</th><th class="n">Baqi Qty</th></tr></thead><tbody>' + stockRows + '</tbody></table>' +
@@ -166,11 +166,11 @@
       '</body></html>';
   }
 
-  function summaryText(r) {
+  function summaryText(r, opts) { var ownerView = !!(opts && opts.owner);
     var lines = ['RARA Daily Sales Report', r.branchName + ' — ' + r.date, 'Bills: ' + r.bills];
     r.productRows.forEach(function (p, i) { lines.push((i + 1) + '. ' + p.name + ' — ' + p.qty + ' pcs — ' + money(p.amount)); });
-    lines.push('Delivery Charges Total: ' + money(r.deliveryCharges));
-    (r.deliveryRows || []).forEach(function (x) { lines.push('  ' + x.billNo + (x.customer ? ' (' + x.customer + ')' : '') + ' — ' + money(x.amount)); });
+    if (ownerView) lines.push('Delivery Charges Total: ' + money(r.deliveryCharges));
+    (ownerView ? (r.deliveryRows || []) : []).forEach(function (x) { lines.push('  ' + x.billNo + (x.customer ? ' (' + x.customer + ')' : '') + ' — ' + money(x.amount)); });
     if (r.refundTotal) lines.push('Returns refund: -' + money(r.refundTotal));
     lines.push('Grand Total: ' + money(r.grandTotal));
     lines.push('(PDF file Downloads mein save hai, yahan attach kar dein)');
@@ -208,16 +208,16 @@
       var r = current();
       containerEl._drLast = r;
       var open = !!containerEl._drDeliveryOpen;
-      containerEl.querySelector('#dr-delivery').innerHTML =
+      containerEl.querySelector('#dr-delivery').innerHTML = !isOwner ? '' :
         '<div class="card"><button class="btn" id="dr-delivery-toggle" style="width:100%;text-align:left;font-size:16px;padding:14px">Delivery Charges — Total: <b>' + esc(money(r.deliveryCharges)) + '</b> &nbsp; ' + (open ? '▲ bill-wise chhupayein' : '▼ bill-wise dekhein (click karein)') + '</button>' +
         (open ? '<table style="width:100%;margin-top:10px"><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th style="text-align:right">Delivery Charges</th></tr></thead><tbody>' +
           ((r.deliveryRows || []).map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.billNo) + '</td><td>' + esc(x.customer || '-') + (x.phone ? ' (' + esc(x.phone) + ')' : '') + '</td><td style="text-align:right">' + esc(money(x.amount)) + '</td></tr>'; }).join('') || '<tr><td colspan="4">Is din delivery charges nahi liye gaye.</td></tr>') +
           '<tr><td colspan="3"><b>Total</b></td><td style="text-align:right"><b>' + esc(money(r.deliveryCharges)) + '</b></td></tr></tbody></table>' : '') + '</div>';
-      containerEl.querySelector('#dr-delivery-toggle').addEventListener('click', function () { containerEl._drDeliveryOpen = !containerEl._drDeliveryOpen; draw(); });
+      var _dt=containerEl.querySelector('#dr-delivery-toggle'); if(_dt)_dt.addEventListener('click', function () { containerEl._drDeliveryOpen = !containerEl._drDeliveryOpen; draw(); });
       var frame = '<iframe id="dr-frame" style="width:100%;height:720px;border:1px solid #888;background:#fff;border-radius:8px"></iframe>';
       containerEl.querySelector('#dr-result').innerHTML = frame;
       var doc = containerEl.querySelector('#dr-frame').contentWindow.document;
-      doc.open(); doc.write(buildReportHtml(r)); doc.close();
+      doc.open(); doc.write(buildReportHtml(r, { owner: isOwner })); doc.close();
     }
     draw();
     var dateInput = containerEl.querySelector('#dr-date');
@@ -233,12 +233,12 @@
     });
     containerEl.querySelector('#dr-wa').addEventListener('click', function () {
       var r = current();
-      var url = 'https://wa.me/' + OWNER_WHATSAPP + '?text=' + encodeURIComponent(summaryText(r));
+      var url = 'https://wa.me/' + OWNER_WHATSAPP + '?text=' + encodeURIComponent(summaryText(r, { owner: isOwner }));
       try { require('electron').shell.openExternal(url); } catch (e) { window.open(url, '_blank'); }
     });
     containerEl.querySelector('#dr-pdf').addEventListener('click', function () {
       var r = current();
-      var html = buildReportHtml(r);
+      var html = buildReportHtml(r, { owner: isOwner });
       var fileName = 'RARA-Daily-Report-' + r.date + '-' + String(r.branchName).replace(/[^A-Za-z0-9]+/g, '-') + '.pdf';
       var done = function (msg, type) { try { App.notify(msg, type || 'success'); } catch (e) { alert(msg); } };
       try {

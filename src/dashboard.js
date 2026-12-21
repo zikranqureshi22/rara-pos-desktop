@@ -58,6 +58,7 @@
   // product's amount.
   var dashFilter = { mode: 'today', customDate: '' };
   var dashContainer = null;
+  var showDiscountBills = false, showDeliveryBills = false;
   function localISO(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
@@ -128,6 +129,20 @@
       .reduce(function (a, s) { return a + DB.returnsRefund(s); }, 0);
 
     var owner = isOwner();
+    // CEO privacy: Discount + Delivery Charges sirf Owner ko.
+    function billNoOf(s){return s.billNo||('R-'+String(s.id==null?'':s.id).padStart(4,'0'));}
+    function discountOf(s){return (Number(s.discount)||0)+saleItems(s).reduce(function(a,it){return a+(Number(it.lineDiscount!=null?it.lineDiscount:(it.discount||0))||0);},0);}
+    var discountRows = owner ? todaySales.filter(function(s){return discountOf(s)>0;}).map(function(s){return {billNo:billNoOf(s),customer:s.customerName||'',amount:discountOf(s)};}) : [];
+    var deliveryRows = owner ? todaySales.filter(function(s){return (Number(s.deliveryCharges)||0)>0;}).map(function(s){return {billNo:billNoOf(s),customer:s.customerName||'',amount:Number(s.deliveryCharges)||0};}) : [];
+    var todayDiscount = discountRows.reduce(function(a,r){return a+r.amount;},0);
+    var todayDelivery = deliveryRows.reduce(function(a,r){return a+r.amount;},0);
+    function billWiseCard(id,title,total,rows,open){
+      return '<div class="card" style="border-radius:22px"><button id="'+id+'" class="btn" style="width:100%;text-align:left;border-radius:16px;padding:14px;font-size:16px">'+title+' — Total: <b>'+esc(money(total))+'</b> '+(open?'▲ bill-wise chhupayein':'▼ bill-wise dekhein (click karein)')+'</button>'+
+      (open?'<table class="tbl" style="margin-top:10px"><thead><tr><th>#</th><th>Bill No</th><th>Customer</th><th>'+title+'</th></tr></thead><tbody>'+
+        (rows.map(function(r,i){return '<tr><td>'+(i+1)+'</td><td>'+esc(r.billNo)+'</td><td>'+esc(r.customer||'-')+'</td><td>'+esc(money(r.amount))+'</td></tr>';}).join('')||'<tr><td colspan="4">Aaj koi nahi.</td></tr>')+
+        '<tr style="font-weight:700"><td colspan="3">Total</td><td>'+esc(money(total))+'</td></tr></tbody></table>':'')+'</div>';
+    }
+    var ownerPrivateHtml = owner ? billWiseCard('dash-discount-toggle',"Today's Discount",todayDiscount,discountRows,showDiscountBills)+billWiseCard('dash-delivery-toggle',"Today's Delivery Charges",todayDelivery,deliveryRows,showDeliveryBills) : '';
     // Stock value at COST is Owner-only (item 7): other roles see the
     // value at sale price, so purchase costs never leak through the
     // dashboard.
@@ -369,6 +384,7 @@
       '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0">' + todayCards + '</div>' +
       '<h3>Business Overview</h3>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0">' + businessCards + '</div>' +
+      ownerPrivateHtml +
       ownerExtra +
       expensesHtml +
       '<div class="card"><h3>Branch-wise Sales</h3>' + branchHtml + '</div>' +
@@ -378,6 +394,8 @@
       '<div class="card" style="margin-top:12px"><h3>Recent Sales (last 8)</h3>' + recentHtml + '</div>' +
       '<div class="card" style="margin-top:12px"><h3>Last 7 Days Sales</h3>' + daysHtml + '</div>';
 
+    var dt=containerEl.querySelector('#dash-discount-toggle'); if(dt)dt.addEventListener('click',function(){showDiscountBills=!showDiscountBills;Screens.dashboard(containerEl);});
+    var dv=containerEl.querySelector('#dash-delivery-toggle'); if(dv)dv.addEventListener('click',function(){showDeliveryBills=!showDeliveryBills;Screens.dashboard(containerEl);});
     // Wire the Owner-only filter (re-render this screen on change).
     (function wireFilter() {
       var rerender = function () { if (dashContainer) Screens.dashboard(dashContainer); };

@@ -12,7 +12,7 @@
   --danger: #e53935;
   --danger-dark: #b71c1c;
   --wa: #25D366;
-  --radius: 16px;
+  --radius: 22px;
 }
 /* v1.1.1 theme: warm dark brown-black over the live video background.
    Panels are slightly translucent so the video shows through softly;
@@ -110,7 +110,7 @@ small, .muted { color: var(--muted); }
 .screen { flex: 1; padding: 18px; min-width: 0; overflow-x: auto; overflow-y: auto; }
 
 /* ---------- Cards / tables / forms ---------- */
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px var(--shadow); }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 22px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px var(--shadow); overflow: hidden; }
 .card h2, .card h3 { margin-top: 0; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
