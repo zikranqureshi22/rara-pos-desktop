@@ -82,6 +82,17 @@
       });
     });
 
+    // Direct returns recorded that day (purani sale, bill zaroori nahi).
+    (st.directReturns || []).forEach(function (ret) {
+      if (!branchOk(ret) || isoDay(ret.date) !== dateISO) return;
+      var refund = Number(ret.amount) || 0;
+      refundTotal += refund;
+      var r = row(ret.productId, ret.productName);
+      r.returnedQty += Number(ret.qty) || 0;
+      r.refund += refund;
+      returnRows.push({ name: ret.productName || 'Product', qty: Number(ret.qty) || 0, refund: refund, billNo: 'Direct Return' + (ret.customerName ? ' — ' + ret.customerName : '') });
+    });
+
     var productRows = Object.keys(products).map(function (k) { return products[k]; })
       .filter(function (r) { return r.qty > 0 || r.returnedQty > 0; })
       .sort(function (a, b) { return b.amount - a.amount || String(a.name).localeCompare(String(b.name)); });

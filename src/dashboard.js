@@ -119,14 +119,18 @@
     // v1.1.6: only successful sales count — cancelled and fully
     // returned sales are excluded from today's totals and order count.
     var todaySales = sales.filter(function (s) { return DB.isSuccessfulSale(s) && saleDate(s) && sameDay(saleDate(s), now); });
-    var todayTotal = todaySales.reduce(function (a, s) { return a + DB.netSaleTotal(s); }, 0);
+    var directReturnsToday = (st.directReturns || []).filter(function (r) { return r.date && sameDay(r.date, now); })
+      .reduce(function (a, r) { return a + (Number(r.amount) || 0); }, 0);
+    var todayTotal = todaySales.reduce(function (a, s) { return a + DB.netSaleTotal(s); }, 0) - directReturnsToday;
     var todayOrders = todaySales.length;
     // Returns today: every refund recorded today. A sale that was
     // returned and then cancelled still counts here — the customer
     // really did get that money back. (Same rule as the Selected Date
     // Summary and Sales History, so all three agree.)
-    var todayReturns = sales.filter(function (s) { return saleDate(s) && sameDay(saleDate(s), now); })
-      .reduce(function (a, s) { return a + DB.returnsRefund(s); }, 0);
+    var todayReturns = sales.reduce(function (a, s) {
+        return a + DB.returnsOf(s).filter(function (r) { return r.date && sameDay(r.date, now); })
+          .reduce(function (x, r) { return x + (Number(r.refund) || 0); }, 0);
+      }, 0) + directReturnsToday;
 
     var owner = isOwner();
     // CEO privacy: Discount + Delivery Charges sirf Owner ko.

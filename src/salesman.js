@@ -69,8 +69,10 @@
     // totals were already net of returns). A fully returned sale is
     // not an order any more; a partial return still counts as one.
     var todaySales = ownSales.filter(function (s) { return DB.isSuccessfulSale(s) && saleDate(s) && sameDay(saleDate(s), now); });
-    var todayTotal = todaySales.reduce(function (a, s) { return a + netSaleTotal(s); }, 0);
-    var paidToday = todaySales.reduce(function (a, s) { return a + (salePaid(s) - returnsRefund(s)); }, 0);
+    var directReturnsToday = (st.directReturns || []).filter(function (r) { return String(r.branchId) === String(branchId) && r.date && sameDay(r.date, now); })
+      .reduce(function (a, r) { return a + (Number(r.amount) || 0); }, 0);
+    var todayTotal = todaySales.reduce(function (a, s) { return a + netSaleTotal(s); }, 0) - directReturnsToday;
+    var paidToday = todaySales.reduce(function (a, s) { return a + (salePaid(s) - returnsRefund(s)); }, 0) - directReturnsToday;
     var soldToday = 0;
     var returnedToday = 0;
     todaySales.forEach(function (s) {

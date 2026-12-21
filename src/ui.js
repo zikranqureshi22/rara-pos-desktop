@@ -69,6 +69,7 @@ function ensureState() {
   if (!Array.isArray(s.appUsers)) s.appUsers = [];
   if (!Array.isArray(s.customers)) s.customers = [];
   if (!Array.isArray(s.sales)) s.sales = [];
+  if (!Array.isArray(s.directReturns)) s.directReturns = [];
   if (!Array.isArray(s.stockMovements)) s.stockMovements = [];
   if (!Array.isArray(s.transfers)) s.transfers = [];
   if (!Array.isArray(s.purchases)) s.purchases = [];
@@ -119,6 +120,7 @@ const NAV = [
   { id: 'products', label: 'Products', action: 'products' },
   { id: 'stock', label: 'Stock', action: 'stock' },
   { id: 'sales', label: 'Sales History', action: 'sales' },
+  { id: 'returns', label: 'Return', action: 'return' },
   { id: 'daily-report', label: 'Daily Report', action: 'daily-report' },
   { id: 'purchases', label: 'Purchases', action: 'purchases' },
   { id: 'customers', label: 'Customers', action: 'customers' },
