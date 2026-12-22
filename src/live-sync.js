@@ -3,7 +3,9 @@
    (rara-live-report) mein bhejta hai. Token sirf main process mein
    <userData>/live-sync-token.json mein rehta hai — data file, bill,
    PDF ya chat mein kabhi nahi. Snapshot mein sirf report totals/rows
-   hain (cost/profit/PIN kabhi nahi). Internet na ho to chup chaap
+   hain. CEO cost/profit bhi jata hai kyunke ye CEO ka apna setup hai
+   aur data sirf private repo + CEO token se khulta hai; PIN kabhi nahi.
+   Internet na ho to chup chaap
    ruk jata hai, agli dafa dobara bhej deta hai. */
 (function () {
   'use strict';
@@ -12,6 +14,101 @@
   try { DR = require('./daily-report.js'); } catch (e) { try { DR = require('./src/daily-report.js'); } catch (e2) { DR = null; } }
 
   function isoDay(d) { var t = new Date(d); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
+
+  // CEO cost/profit — laptop Owner Dashboard wala hi logic:
+  // cost = product ki CURRENT purchasePrice (DB.ownerUnitCost),
+  // returns net qty par katte hain, aur total profit =
+  // net sale (discount/delivery/returns ke baad) - total cost
+  // (DB.productWise ka netProfit). PIN kabhi snapshot mein nahi.
+  function ceoProfit(st, date, branchId, r) {
+    var all = branchId == null || branchId === 'all';
+    function branchOk(rec) { return all || rec.branchId == null || String(rec.branchId) === String(branchId); }
+    function isCancelled(sale) {
+      if (DB && DB.isCancelledSale) return DB.isCancelledSale(sale);
+      var t = String(sale.status || '').toLowerCase();
+      return t === 'cancelled' || t === 'canceled' || !!sale.isCancelled;
+    }
+    var sales = (st.sales || []).filter(function (sale) {
+      return !isCancelled(sale) && branchOk(sale) && isoDay(sale.date || sale.createdAt) === date;
+    });
+    var prodById = {};
+    (st.products || []).forEach(function (prod) { prodById[String(prod.id)] = prod; });
+    function unitCost(it) {
+      var prod = it.productId != null ? prodById[String(it.productId)] : null;
+      if (DB && DB.ownerUnitCost) return DB.ownerUnitCost(it, prod);
+      if (prod) return Number(prod.purchasePrice) || 0;
+      return Number(it.cost != null ? it.cost : (it.purchasePrice || 0)) || 0;
+    }
+    function returnedQty(sale, pid) {
+      if (DB && DB.returnedQty) return DB.returnedQty(sale, pid);
+      var q = 0;
+      (sale.returns || []).forEach(function (ret) {
+        (ret.items || []).forEach(function (it) {
+          if (String(it.productId) === String(pid)) q += Number(it.qty) || 0;
+        });
+      });
+      return q;
+    }
+    function itemQty(it) { return Number(it.qty != null ? it.qty : (it.quantity != null ? it.quantity : 1)) || 0; }
+
+    var pw = (DB && DB.productWise)
+      ? DB.productWise(sales, st.products || [], 'owner')
+      : { rows: [], totals: { cost: 0 }, netProfit: 0, costZero: false };
+    var pwByKey = {};
+    (pw.rows || []).forEach(function (row) {
+      pwByKey[row.productId != null ? String(row.productId) : String(row.name)] = row;
+    });
+    (r.productRows || []).forEach(function (row) {
+      var key = row.id != null ? String(row.id) : String(row.name);
+      var pwr = pwByKey[key];
+      if (pwr) {
+        row.unitCost = pwr.unitCost; row.cost = pwr.cost;
+        row.profit = pwr.profit; row.costZero = !!pwr.costZero;
+      } else {
+        // Sirf direct return wala product (aaj sale nahi): stock wapas
+        // aaya, is liye cost negative aur profit = -refund + cost wapas.
+        var prod = row.id != null ? prodById[String(row.id)] : null;
+        var uc = prod ? (Number(prod.purchasePrice) || 0) : 0;
+        row.unitCost = uc;
+        row.cost = -(Number(row.returnedQty) || 0) * uc;
+        row.profit = ((Number(row.amount) || 0) - (Number(row.refund) || 0)) - row.cost;
+        row.costZero = !uc && (Number(row.returnedQty) || 0) > 0;
+      }
+    });
+
+    // Bill-wise cost/profit: salesRows wali hi tarteeb (date sort) —
+    // daily-report.js salesRows bhi isi sort se banata hai.
+    // salesRows daily-report.js ke filter se bante hain (sirf status
+    // cancelled bahar), is liye bill matching ke liye wohi list lo —
+    // warna isCancelled flag wali sale se tarteeb bigad jayegi.
+    var billSales = (st.sales || []).filter(function (sale) {
+      var t = String(sale.status || '').toLowerCase();
+      return t !== 'cancelled' && t !== 'canceled' && branchOk(sale) &&
+        isoDay(sale.date || sale.createdAt) === date;
+    });
+    var sorted = billSales.slice().sort(function (a, b) {
+      return String(a.createdAt || a.date || '').localeCompare(String(b.createdAt || b.date || ''));
+    });
+    (r.salesRows || []).forEach(function (bill, i) {
+      var sale = sorted[i];
+      if (!sale) { bill.cost = 0; bill.profit = 0; return; }
+      var cost = 0;
+      (sale.items || []).forEach(function (it) {
+        var netQ = itemQty(it) - returnedQty(sale, it.productId);
+        cost += netQ * unitCost(it);
+      });
+      var refund = (DB && DB.returnsRefund) ? DB.returnsRefund(sale)
+        : (sale.returns || []).reduce(function (a, ret) { return a + (Number(ret.refund) || 0); }, 0);
+      var netTotal = Math.max(0, (Number(sale.total) || 0) - refund);
+      bill.cost = cost;
+      bill.profit = netTotal - cost;
+    });
+
+    r.totalCost = pw.totals ? (Number(pw.totals.cost) || 0) : 0;
+    r.totalProfit = Number(pw.netProfit) || 0;
+    r.costZero = !!pw.costZero;
+    return r;
+  }
 
   function buildSnapshot(state, days) {
     var st = state || {};
@@ -22,7 +119,7 @@
       var d = new Date(); d.setDate(d.getDate() - i);
       var date = isoDay(d);
       branches.forEach(function (b) {
-        var r = DR.computeDailyReport(st, date, b.id);
+        var r = ceoProfit(st, date, b.id, DR.computeDailyReport(st, date, b.id));
         reports.push({
           date: r.date, branchId: r.branchId, branchName: r.branchName, bills: r.bills,
           productRows: r.productRows, productTotal: r.productTotal, totalQty: r.totalQty,
@@ -31,13 +128,16 @@
           returnRows: r.returnRows, refundTotal: r.refundTotal, grandTotal: r.grandTotal,
           expenseRows: r.expenseRows, expensesTotal: r.expensesTotal,
           expenseByCategory: r.expenseByCategory, netAfterExpenses: r.netAfterExpenses,
-          stockRows: r.stockRows, salesRows: r.salesRows || []
+          stockRows: r.stockRows, salesRows: r.salesRows || [],
+          totalCost: r.totalCost, totalProfit: r.totalProfit, costZero: !!r.costZero
         });
       });
     }
-    // Sirf report data jata hai (bill-wise salesRows samet) —
-    // cost/profit/PIN kabhi nahi. Private repo main.js confirm karta hai.
-    return { app: 'RARA POS Live Report', version: 3, updatedAt: new Date().toISOString(), branches: branches, reports: reports };
+    // Report data jata hai (bill-wise salesRows + CEO cost/profit samet).
+    // Ye CEO ka apna setup hai: data sirf private repo mein jata hai
+    // (main.js private confirm karta hai) aur CEO token se khulta hai.
+    // PIN kabhi nahi jata.
+    return { app: 'RARA POS Live Report', version: 4, updatedAt: new Date().toISOString(), branches: branches, reports: reports };
   }
 
   var lastSeq = -1, timer = null, syncing = false;
