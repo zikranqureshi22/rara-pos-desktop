@@ -110,9 +110,31 @@
     return r;
   }
 
+  // Mukammal data: sab se purani sale (ya direct return/expense) ki
+  // tareekh se aaj tak har date ki report — CEO purani tareekh select
+  // karke us din ki sale/bills/profit dekh sake. Koi date miss nahi.
+  function earliestDate(st) {
+    var min = null;
+    function consider(v) {
+      var d = isoDay(v);
+      if (d && (!min || d < min)) min = d;
+    }
+    (st.sales || []).forEach(function (sale) { consider(sale.date || sale.createdAt); });
+    (st.directReturns || []).forEach(function (ret) { consider(ret.date); });
+    (st.expenses || []).forEach(function (e) { consider(e.date); });
+    return min;
+  }
+
   function buildSnapshot(state, days) {
     var st = state || {};
-    var n = days || 14;
+    var today = isoDay(new Date());
+    var earliest = earliestDate(st);
+    var span = 1;
+    if (earliest && earliest <= today) {
+      span = Math.round((new Date(today + 'T00:00:00') - new Date(earliest + 'T00:00:00')) / 86400000) + 1;
+    }
+    // days param sirf kam-az-kam hai; asal span purani tareekh se banta hai.
+    var n = Math.max(days || 1, span);
     var branches = [{ id: 'all', name: 'All Branches' }].concat((st.branches || []).map(function (b) { return { id: b.id, name: b.name }; }));
     var reports = [];
     for (var i = 0; i < n; i++) {
@@ -128,7 +150,11 @@
           returnRows: r.returnRows, refundTotal: r.refundTotal, grandTotal: r.grandTotal,
           expenseRows: r.expenseRows, expensesTotal: r.expensesTotal,
           expenseByCategory: r.expenseByCategory, netAfterExpenses: r.netAfterExpenses,
-          stockRows: r.stockRows, salesRows: r.salesRows || [],
+          stockRows: r.stockRows,
+          // File size: bill-wise salesRows sirf All Branches report mein
+          // (har bill mein branchId hai, page branch filter wahi se karta
+          // hai) — branch reports mein totals/product/profit sab hai.
+          salesRows: b.id === 'all' ? (r.salesRows || []) : [],
           totalCost: r.totalCost, totalProfit: r.totalProfit, costZero: !!r.costZero
         });
       });
@@ -137,7 +163,9 @@
     // Ye CEO ka apna setup hai: data sirf private repo mein jata hai
     // (main.js private confirm karta hai) aur CEO token se khulta hai.
     // PIN kabhi nahi jata.
-    return { app: 'RARA POS Live Report', version: 4, updatedAt: new Date().toISOString(), branches: branches, reports: reports };
+    return { app: 'RARA POS Live Report', version: 5, updatedAt: new Date().toISOString(),
+      fromDate: earliest && earliest <= today ? earliest : today, toDate: today,
+      branches: branches, reports: reports };
   }
 
   var lastSeq = -1, timer = null, syncing = false;
