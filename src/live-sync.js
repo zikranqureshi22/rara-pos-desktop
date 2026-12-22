@@ -31,11 +31,13 @@
           returnRows: r.returnRows, refundTotal: r.refundTotal, grandTotal: r.grandTotal,
           expenseRows: r.expenseRows, expensesTotal: r.expensesTotal,
           expenseByCategory: r.expenseByCategory, netAfterExpenses: r.netAfterExpenses,
-          stockRows: r.stockRows
+          stockRows: r.stockRows, salesRows: r.salesRows || []
         });
       });
     }
-    return { app: 'RARA POS Live Report', version: 1, updatedAt: new Date().toISOString(), branches: branches, reports: reports };
+    // Sirf report data jata hai (bill-wise salesRows samet) —
+    // cost/profit/PIN kabhi nahi. Private repo main.js confirm karta hai.
+    return { app: 'RARA POS Live Report', version: 3, updatedAt: new Date().toISOString(), branches: branches, reports: reports };
   }
 
   var lastSeq = -1, timer = null, syncing = false;

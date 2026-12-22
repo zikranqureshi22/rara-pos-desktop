@@ -95,6 +95,35 @@
       returnRows.push({ name: ret.productName || 'Product', qty: Number(ret.qty) || 0, refund: refund, billNo: 'Direct Return' + (ret.customerName ? ' — ' + ret.customerName : '') });
     });
 
+    // Bill-wise sales (iPhone Bills section / thermal bill view).
+    // Sirf bill ki maloomat — cost/profit/PIN kabhi nahi.
+    var salesRows = sales.slice().sort(function (a, b) {
+      return String(a.createdAt || a.date || '').localeCompare(String(b.createdAt || b.date || ''));
+    }).map(function (s) {
+      var br = (st.branches || []).find(function (b) { return String(b.id) === String(s.branchId); });
+      var lineDisc = (s.items || []).reduce(function (a, it) { return a + itemDiscount(it); }, 0);
+      var items = (s.items || []).map(function (it) {
+        return { name: it.productName || it.name || 'Product', qty: itemQty(it),
+          price: itemPrice(it), discount: itemDiscount(it), amount: itemAmount(it) };
+      });
+      var subtotal = s.subtotal != null ? Number(s.subtotal) || 0
+        : items.reduce(function (a, it) { return a + it.qty * it.price; }, 0);
+      return {
+        billNo: s.billNo || ('R-' + String(s.id == null ? '' : s.id).padStart(4, '0')),
+        date: s.createdAt || s.date || '',
+        customer: s.customerName || '', phone: s.customerPhone || '',
+        cashier: s.cashier || '', items: items, subtotal: subtotal,
+        discount: (Number(s.discount) || 0) + lineDisc,
+        deliveryCharges: Number(s.deliveryCharges) || 0,
+        total: Number(s.total) || 0, grandTotal: Number(s.total) || 0,
+        paymentMethod: s.paymentMethod || 'Cash',
+        paid: Number(s.paidAmount != null ? s.paidAmount : (s.paid || 0)) || 0,
+        balance: Number(s.balanceDue != null ? s.balanceDue : (s.balance || 0)) || 0,
+        branchId: s.branchId, branchName: s.branchName || (br ? br.name : ''),
+        branchAddress: br ? (br.address || '') : '', status: s.status || ''
+      };
+    });
+
     var productRows = Object.keys(products).map(function (k) { return products[k]; })
       .filter(function (r) { return r.qty > 0 || r.returnedQty > 0; })
       .sort(function (a, b) { return b.amount - a.amount || String(a.name).localeCompare(String(b.name)); });
@@ -154,7 +183,7 @@
       returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
       expenseRows: expenseRows, expensesTotal: expensesTotal,
       expenseByCategory: expenseByCategory, netAfterExpenses: netAfterExpenses,
-      stockRows: stockRows
+      stockRows: stockRows, salesRows: salesRows
     };
   }
 
