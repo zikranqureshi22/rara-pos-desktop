@@ -110,18 +110,20 @@ function detectEvents(snapshot, prevState) {
   const newBills = bills.filter(b => !seenB.has(billKey(b)));
   if (newBills.length > 3) {
     const total = newBills.reduce((a, b) => a + (Number(b.total) || 0), 0);
-    events.push({ title: 'RARA POS — ' + newBills.length + ' naye bill', body: 'Kul ' + money(total) + ' ki sale hui hai', tag: 'rara-bills', url: './' });
+    events.push({ title: 'RARA POS — ' + newBills.length + ' naye bill', body: 'Kul ' + money(total) + ' ki sale hui hai', tag: 'rara-bills', view: 'bills', date: today, url: './?view=bills&date=' + today });
   } else {
     newBills.forEach(b => events.push({
       title: 'RARA POS — Naya bill ' + b.billNo,
       body: money(b.total) + ' · ' + (b.paymentMethod || 'Cash'),
-      tag: 'rara-bill-' + b.billNo, url: './'
+      tag: 'rara-bill-' + b.billNo, view: 'bill', billNo: String(b.billNo), date: String(b.date || today).slice(0, 10),
+      url: './?view=bill&bill=' + encodeURIComponent(b.billNo) + '&date=' + String(b.date || today).slice(0, 10)
     }));
   }
   returns.filter(r => !seenR.has(retKey(r))).forEach(r => events.push({
     title: 'RARA POS — Return hua',
     body: (r.name || 'Product') + ' x' + (r.qty || 1) + ' · Refund ' + money(r.refund),
-    tag: 'rara-return', url: './'
+    tag: 'rara-return', view: r.billNo ? 'bill' : 'returns', billNo: r.billNo ? String(r.billNo) : '', date: today,
+    url: r.billNo ? './?view=bill&bill=' + encodeURIComponent(r.billNo) + '&date=' + today : './?view=returns&date=' + today
   }));
   lowNow.filter(n => !prevLow.has(n)).forEach(n => {
     const row = stock.find(s => String(s.name) === n);
@@ -129,7 +131,7 @@ function detectEvents(snapshot, prevState) {
     events.push({
       title: qty <= 0 ? 'RARA POS — Stock khatam' : 'RARA POS — Low stock',
       body: n + ' — baqi sirf ' + qty,
-      tag: 'rara-lowstock-' + n, url: './'
+      tag: 'rara-lowstock-' + n, view: 'stock', date: today, url: './?view=stock&date=' + today
     });
   });
   return { events: events.slice(0, 10), nextState };
