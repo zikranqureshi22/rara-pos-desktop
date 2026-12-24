@@ -327,6 +327,37 @@ function readLiveToken() {
   try { const t = JSON.parse(fs.readFileSync(liveTokenPath(), 'utf8')).token; return (typeof t === 'string' && t.trim()) ? t.trim() : null; }
   catch (e) { return null; }
 }
+// Web Push (CEO iPhone notification, app band ho tab bhi): VAPID keys
+// sirf laptop <userData> mein; public key snapshot mein jati hai taake
+// page subscribe kar sake, private key kabhi bahar nahi jati.
+const WebPush = require('./src/web-push.js');
+function vapidPath() { return path.join(app.getPath('userData'), 'vapid-keys.json'); }
+function readVapidKeys() {
+  try {
+    const k = JSON.parse(fs.readFileSync(vapidPath(), 'utf8'));
+    if (k && k.publicKey && k.privateKeyJwk) return k;
+  } catch (e) {}
+  const k = WebPush.generateVapidKeys();
+  try { fs.writeFileSync(vapidPath(), JSON.stringify(k), 'utf8'); } catch (e) {}
+  return k;
+}
+function pushStatePath() { return path.join(app.getPath('userData'), 'push-state.json'); }
+async function sendPushEvents(snapshot, token) {
+  try {
+    let prev = null;
+    try { prev = JSON.parse(fs.readFileSync(pushStatePath(), 'utf8')); } catch (e) {}
+    const { events, nextState } = WebPush.detectEvents(snapshot, prev);
+    try { fs.writeFileSync(pushStatePath(), JSON.stringify(nextState), 'utf8'); } catch (e) {}
+    if (!events.length) return;
+    // Page ne apni subscription private repo mein save ki hoti hai.
+    const subRes = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/push-subscription.json`, token);
+    if (subRes.status !== 200 || !subRes.json || !subRes.json.content) return;
+    const subscription = JSON.parse(Buffer.from(subRes.json.content, 'base64').toString('utf8'));
+    if (!subscription || !subscription.endpoint || !subscription.keys) return;
+    const keys = readVapidKeys();
+    for (const ev of events) { await WebPush.sendPush(subscription, ev, keys); }
+  } catch (e) { /* push fail ho to sync phir bhi kamyab hai */ }
+}
 function ghRequest(method, apiPath, token, body) {
   return new Promise((resolve) => {
     const https = require('https');
@@ -360,6 +391,7 @@ async function pushLiveSnapshot(snapshot) {
   if (repo.status === 401 || repo.status === 403) return fail('error', 'Token ghalat hai ya permission nahi — Contents Read and write dein');
   if (repo.status !== 200 || !repo.json) return fail('offline', 'Internet nahi hai — baad mein khud bhej dega');
   if (!repo.json.private) return fail('error', 'Repo public hai — data nahi bheja. Repo ko PRIVATE karein');
+  snapshot.pushPublicKey = readVapidKeys().publicKey;
   const content = Buffer.from(JSON.stringify(snapshot), 'utf8').toString('base64');
   for (let attempt = 0; attempt < 2; attempt++) {
     const cur = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token);
@@ -372,6 +404,7 @@ async function pushLiveSnapshot(snapshot) {
     const put = await ghRequest('PUT', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token, body);
     if (put.status === 200 || put.status === 201) {
       setLiveState({ lastSync: new Date().toISOString(), status: 'ok', lastError: null });
+      await sendPushEvents(snapshot, token);
       return { ok: true, lastSync: liveSyncState.lastSync };
     }
     // Sha purana ho gaya ho (doosra sync beech mein ho gaya) to fresh
