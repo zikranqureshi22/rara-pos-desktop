@@ -313,7 +313,15 @@ app.on('second-instance', () => {
 const LIVE_OWNER = 'zikranqureshi22';
 const LIVE_REPO = 'rara-live-report';
 const LIVE_FILE = 'live-report.json';
-let liveSyncState = { lastSync: null, status: 'idle' };
+let liveSyncState = { lastSync: null, status: 'idle', lastError: null };
+function liveStatePath() { return path.join(app.getPath('userData'), 'live-sync-state.json'); }
+function saveLiveState() { try { fs.writeFileSync(liveStatePath(), JSON.stringify(liveSyncState), 'utf8'); } catch (e) {} }
+function loadLiveState() {
+  try { const st = JSON.parse(fs.readFileSync(liveStatePath(), 'utf8'));
+    if (st && typeof st === 'object') liveSyncState = { lastSync: st.lastSync || null, status: st.status || 'idle', lastError: st.lastError || null };
+  } catch (e) {}
+}
+function setLiveState(patch) { liveSyncState = { ...liveSyncState, ...patch }; saveLiveState(); }
 function liveTokenPath() { return path.join(app.getPath('userData'), 'live-sync-token.json'); }
 function readLiveToken() {
   try { const t = JSON.parse(fs.readFileSync(liveTokenPath(), 'utf8')).token; return (typeof t === 'string' && t.trim()) ? t.trim() : null; }
@@ -323,42 +331,61 @@ function ghRequest(method, apiPath, token, body) {
   return new Promise((resolve) => {
     const https = require('https');
     const data = body ? JSON.stringify(body) : null;
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; clearTimeout(hardTimer); resolve(v); } };
     const req = https.request({ hostname: 'api.github.com', path: apiPath, method,
       headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
         'User-Agent': 'RARA-POS', 'X-GitHub-Api-Version': '2022-11-28',
         ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } },
       (res) => { let buf = ''; res.on('data', (c) => { buf += c; }); res.on('end', () => {
         let json = null; try { json = JSON.parse(buf); } catch (e) {}
-        resolve({ status: res.statusCode, json });
+        finish({ status: res.statusCode, json });
       }); });
-    req.on('error', () => resolve({ status: 0, json: null }));
-    req.setTimeout(20000, () => { req.destroy(); resolve({ status: 0, json: null }); });
+    // Hard timeout: DNS/connect latak jaye to bhi sync hamesha ke liye
+    // atka na rahe — 25 second mein jawab lazmi milega.
+    const hardTimer = setTimeout(() => { try { req.destroy(); } catch (e) {} finish({ status: 0, json: null }); }, 25000);
+    req.on('error', () => finish({ status: 0, json: null }));
+    req.setTimeout(20000, () => { try { req.destroy(); } catch (e) {} finish({ status: 0, json: null }); });
     if (data) req.write(data);
     req.end();
   });
 }
 async function pushLiveSnapshot(snapshot) {
+  const fail = (status, error) => { setLiveState({ status, lastError: error }); return { ok: false, error }; };
   const token = readLiveToken();
-  if (!token) { liveSyncState.status = 'no-token'; return { ok: false, error: 'Live Report token nahi hai — Settings mein dalein' }; }
+  if (!token) return fail('no-token', 'Live Report token nahi hai — Settings mein dalein');
   // Safety: repo private confirm kiye baghair data nahi bhejna.
   const repo = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}`, token);
-  if (repo.status === 404) { liveSyncState.status = 'error'; return { ok: false, error: 'rara-live-report private repo nahi mila — pehle GitHub par private repo banayein' }; }
-  if (repo.status !== 200 || !repo.json) { liveSyncState.status = 'offline'; return { ok: false, error: 'Internet nahi hai — baad mein khud bhej dega' }; }
-  if (!repo.json.private) { liveSyncState.status = 'error'; return { ok: false, error: 'Repo public hai — data nahi bheja. Repo ko PRIVATE karein' }; }
-  const cur = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token);
-  const body = { message: 'Live report ' + new Date().toISOString(),
-    content: Buffer.from(JSON.stringify(snapshot), 'utf8').toString('base64') };
-  if (cur.status === 200 && cur.json && cur.json.sha) body.sha = cur.json.sha;
-  const put = await ghRequest('PUT', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token, body);
-  if (put.status === 200 || put.status === 201) {
-    liveSyncState = { lastSync: new Date().toISOString(), status: 'ok' };
-    return { ok: true, lastSync: liveSyncState.lastSync };
+  if (repo.status === 404) return fail('error', 'rara-live-report private repo nahi mila — pehle GitHub par private repo banayein');
+  if (repo.status === 401 || repo.status === 403) return fail('error', 'Token ghalat hai ya permission nahi — Contents Read and write dein');
+  if (repo.status !== 200 || !repo.json) return fail('offline', 'Internet nahi hai — baad mein khud bhej dega');
+  if (!repo.json.private) return fail('error', 'Repo public hai — data nahi bheja. Repo ko PRIVATE karein');
+  const content = Buffer.from(JSON.stringify(snapshot), 'utf8').toString('base64');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cur = await ghRequest('GET', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token);
+    if (cur.status !== 200 && cur.status !== 404) {
+      return fail(cur.status === 401 || cur.status === 403 ? 'error' : 'offline',
+        cur.status === 401 || cur.status === 403 ? 'Token ghalat hai ya permission nahi — Contents Read and write dein' : 'Internet nahi hai — baad mein khud bhej dega');
+    }
+    const body = { message: 'Live report ' + new Date().toISOString(), content };
+    if (cur.status === 200 && cur.json && cur.json.sha) body.sha = cur.json.sha;
+    const put = await ghRequest('PUT', `/repos/${LIVE_OWNER}/${LIVE_REPO}/contents/${LIVE_FILE}`, token, body);
+    if (put.status === 200 || put.status === 201) {
+      setLiveState({ lastSync: new Date().toISOString(), status: 'ok', lastError: null });
+      return { ok: true, lastSync: liveSyncState.lastSync };
+    }
+    // Sha purana ho gaya ho (doosra sync beech mein ho gaya) to fresh
+    // sha le kar ek dafa dobara bhejo.
+    if ((put.status === 409 || put.status === 422) && attempt === 0) continue;
+    return fail('error', put.status === 401 || put.status === 403
+      ? 'Token ghalat hai ya permission nahi — Contents Read and write dein'
+      : 'Sync nahi ho saka (GitHub jawab ' + (put.status || 'internet band') + ') — dobara koshish karein');
   }
-  liveSyncState.status = 'error';
-  return { ok: false, error: put.status === 401 || put.status === 403 ? 'Token ghalat hai ya permission nahi — Contents Read and write dein' : 'Sync nahi ho saka — dobara koshish karein' };
+  return fail('error', 'Sync nahi ho saka — dobara koshish karein');
 }
 function setupLiveSync() {
-  ipcMain.handle('live-sync-status', () => ({ hasToken: !!readLiveToken(), lastSync: liveSyncState.lastSync, status: liveSyncState.status, repo: LIVE_OWNER + '/' + LIVE_REPO }));
+  loadLiveState();
+  ipcMain.handle('live-sync-status', () => ({ hasToken: !!readLiveToken(), lastSync: liveSyncState.lastSync, status: liveSyncState.status, lastError: liveSyncState.lastError, repo: LIVE_OWNER + '/' + LIVE_REPO }));
   ipcMain.on('live-sync-save-token', (_e, token) => {
     if (typeof token === 'string' && token.trim()) fs.writeFileSync(liveTokenPath(), JSON.stringify({ token: token.trim() }), 'utf8');
   });

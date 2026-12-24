@@ -150,7 +150,10 @@
           returnRows: r.returnRows, refundTotal: r.refundTotal, grandTotal: r.grandTotal,
           expenseRows: r.expenseRows, expensesTotal: r.expensesTotal,
           expenseByCategory: r.expenseByCategory, netAfterExpenses: r.netAfterExpenses,
-          stockRows: r.stockRows,
+          // Stock sirf aaj ki reports mein (page hamesha sab se nayi
+          // report se current stock leta hai) — purani 150+ reports mein
+          // stockRows dohrane se file ~200KB bari ho jati thi.
+          stockRows: date === today ? r.stockRows : [],
           // File size: bill-wise salesRows sirf All Branches report mein
           // (har bill mein branchId hai, page branch filter wahi se karta
           // hai) — branch reports mein totals/product/profit sab hai.
@@ -168,22 +171,35 @@
       branches: branches, reports: reports };
   }
 
-  var lastSeq = -1, timer = null, syncing = false;
+  var lastSeq = -1, timer = null, syncing = false, syncStartedAt = 0, syncGen = 0;
   function ipc() { try { return require('electron').ipcRenderer; } catch (e) { return null; } }
 
   function syncNow(force) {
     var ch = ipc();
-    if (!ch || !DB || !DR || syncing) return Promise.resolve({ ok: false, error: 'sync available nahi' });
+    if (!ch || !DB || !DR) return Promise.resolve({ ok: false, error: 'sync available nahi' });
+    // Watchdog: ek sync atak jaye (internet latak jaye) to baad wale
+    // sync hamesha ke liye band na hon — 90 second se purana atka sync
+    // chhor kar naya shuru karo. Abhi Sync (force) 15 second baad bhi
+    // naya sync shuru kar sakta hai.
+    if (syncing) {
+      var age = Date.now() - syncStartedAt;
+      if (age < (force ? 15000 : 90000)) {
+        return Promise.resolve(force
+          ? { ok: false, error: 'Sync pehle se chal raha hai — thodi der baad dobara dabayein' }
+          : { ok: true, skipped: true });
+      }
+    }
     var seq = Number(DB.state && DB.state._saveSeq) || 0;
     if (!force && seq === lastSeq) return Promise.resolve({ ok: true, skipped: true });
-    syncing = true;
+    syncing = true; syncStartedAt = Date.now();
+    var gen = ++syncGen;
     var snapshot;
-    try { snapshot = buildSnapshot(DB.state, 14); } catch (e) { syncing = false; return Promise.resolve({ ok: false, error: 'report nahi ban saki' }); }
+    try { snapshot = buildSnapshot(DB.state, 14); } catch (e) { if (gen === syncGen) syncing = false; return Promise.resolve({ ok: false, error: 'report nahi ban saki' }); }
     return ch.invoke('live-sync-push', snapshot).then(function (res) {
-      syncing = false;
-      if (res && res.ok) lastSeq = seq;
+      if (gen === syncGen) syncing = false;
+      if (res && res.ok && seq > lastSeq) lastSeq = seq;
       return res || { ok: false };
-    }).catch(function () { syncing = false; return { ok: false, error: 'internet nahi hai' }; });
+    }).catch(function () { if (gen === syncGen) syncing = false; return { ok: false, error: 'internet nahi hai' }; });
   }
 
   function start() {

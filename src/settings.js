@@ -235,7 +235,11 @@
         if (!ipc) return;
         ipc.invoke('live-sync-status').then(function (st) {
           var a = containerEl.querySelector('#live-status'), b = containerEl.querySelector('#live-last');
-          if (a) a.textContent = st.hasToken ? (st.status === 'ok' ? 'Live hai' : 'Token save hai') : 'Token nahi dala';
+          if (a) a.textContent = !st.hasToken ? 'Token nahi dala'
+            : st.status === 'ok' ? 'Live hai'
+            : st.status === 'offline' ? 'Internet nahi — sync ruka hai'
+            : st.status === 'error' ? 'MASLA: ' + (st.lastError || 'sync nahi ho raha')
+            : 'Token save hai';
           if (b) b.textContent = st.lastSync ? new Date(st.lastSync).toLocaleString('en-GB') : 'abhi tak nahi';
         }).catch(function () {});
       }
