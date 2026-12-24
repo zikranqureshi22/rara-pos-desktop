@@ -172,6 +172,7 @@
   }
 
   var lastSeq = -1, timer = null, syncing = false, syncStartedAt = 0, syncGen = 0;
+  var lastOkAt = 0, lastFailed = false;
   function ipc() { try { return require('electron').ipcRenderer; } catch (e) { return null; } }
 
   function syncNow(force) {
@@ -190,22 +191,36 @@
       }
     }
     var seq = Number(DB.state && DB.state._saveSeq) || 0;
-    if (!force && seq === lastSeq) return Promise.resolve({ ok: true, skipped: true });
+    // Khud sync (CEO ko Abhi Sync dabana na pade): naya save ho, ya
+    // pichla sync fail hua ho (internet gaya tha), ya 10 minute se
+    // sync na hua ho (mobile par purana-data warning jhoota na aaye)
+    // to interval wala check khud bhej deta hai.
+    var stale = !lastOkAt || (Date.now() - lastOkAt > 10 * 60 * 1000);
+    if (!force && seq === lastSeq && !lastFailed && !stale) return Promise.resolve({ ok: true, skipped: true });
     syncing = true; syncStartedAt = Date.now();
     var gen = ++syncGen;
     var snapshot;
     try { snapshot = buildSnapshot(DB.state, 14); } catch (e) { if (gen === syncGen) syncing = false; return Promise.resolve({ ok: false, error: 'report nahi ban saki' }); }
     return ch.invoke('live-sync-push', snapshot).then(function (res) {
       if (gen === syncGen) syncing = false;
-      if (res && res.ok && seq > lastSeq) lastSeq = seq;
+      if (res && res.ok) { if (seq > lastSeq) lastSeq = seq; lastOkAt = Date.now(); lastFailed = false; }
+      else lastFailed = true;
       return res || { ok: false };
-    }).catch(function () { if (gen === syncGen) syncing = false; return { ok: false, error: 'internet nahi hai' }; });
+    }).catch(function () { if (gen === syncGen) syncing = false; lastFailed = true; return { ok: false, error: 'internet nahi hai' }; });
   }
 
   function start() {
     if (timer || typeof window === 'undefined') return;
-    setTimeout(function () { syncNow(true); }, 4000);
+    // POS khulte hi khud sync — koi button dabana nahi.
+    setTimeout(function () { syncNow(true); }, 3000);
     timer = setInterval(function () { syncNow(false); }, 20000);
+    // Internet wapas aate hi khud sync.
+    try { window.addEventListener('online', function () { syncNow(true); }); } catch (e) {}
+    // Tray menu "Abhi Sync Karein" main process se yahan aata hai.
+    try {
+      var ch = ipc();
+      if (ch && ch.on) ch.on('live-sync-now-request', function () { syncNow(true); });
+    } catch (e) {}
   }
 
   if (typeof window !== 'undefined') {

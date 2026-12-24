@@ -1,7 +1,7 @@
 // RARA POS — Electron main process.
 // Local-only offline desktop app. No remote content is ever loaded:
 // the window only loads the bundled local index.html.
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, Tray, nativeImage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -165,6 +165,7 @@ function setupAutoUpdater() {
     writeUpdateState();
   });
   ipcMain.on('update-quit-install', () => {
+    isQuitting = true; // tray wala close rokna update install ko na roke
     try { if (autoUpdater) autoUpdater.quitAndInstall(false, true); } catch (e) { /* ignore */ }
   });
 }
@@ -269,6 +270,77 @@ function backupOnClose() {
   } catch (e) { /* backup failure must never stop the app closing */ }
 }
 
+// ---------------------------------------------------------------------------
+// Auto-start + tray (CEO demand 2026-12-24): CEO outlet mein nahi hota,
+// use laptop app open/setting na karna pade — Windows login par POS khud
+// khul jaye, khulte hi khud sync kare, aur window band ho jaye to tray
+// mein chalta rahe taake mobile par direct update milta rahe.
+// Dono default ON hain, Settings (Live Report card) se band ho sakte hain.
+// Prefs sirf <userData>/app-prefs.json mein rehte hain, data file mein nahi.
+// ---------------------------------------------------------------------------
+let appPrefs = { autoStart: true, closeToTray: true };
+let tray = null;
+let isQuitting = false;
+function appPrefsPath() { return path.join(app.getPath('userData'), 'app-prefs.json'); }
+function loadAppPrefs() {
+  try {
+    const p = JSON.parse(fs.readFileSync(appPrefsPath(), 'utf8'));
+    if (p && typeof p === 'object') {
+      if (typeof p.autoStart === 'boolean') appPrefs.autoStart = p.autoStart;
+      if (typeof p.closeToTray === 'boolean') appPrefs.closeToTray = p.closeToTray;
+    }
+  } catch (e) { /* pehli dafa — default ON */ }
+  return appPrefs;
+}
+function saveAppPrefs() {
+  try { fs.writeFileSync(appPrefsPath(), JSON.stringify(appPrefs), 'utf8'); } catch (e) { /* ignore */ }
+}
+function applyAutoStart() {
+  // Sirf install ki hui app mein; development run mein login item nahi.
+  if (!app.isPackaged) return;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!appPrefs.autoStart, path: process.execPath, args: [] });
+  } catch (e) { /* auto-start fail ho to app phir bhi normal chale */ }
+}
+function showMainWindow() {
+  if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; }
+  if (mainWin.isMinimized()) mainWin.restore();
+  mainWin.show();
+  mainWin.focus();
+}
+function setupTray() {
+  if (tray) return;
+  try {
+    let icon = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png'));
+    if (!icon.isEmpty()) icon = icon.resize({ width: 16, height: 16 });
+    tray = new Tray(icon);
+    tray.setToolTip('RARA POS — Live Sync chal raha hai');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'POS Kholein', click: () => showMainWindow() },
+      { label: 'Abhi Sync Karein', click: () => {
+        try { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('live-sync-now-request'); } catch (e) { /* ignore */ }
+      } },
+      { type: 'separator' },
+      { label: 'POS Band Karein', click: () => { isQuitting = true; app.quit(); } }
+    ]));
+    tray.on('click', () => showMainWindow());
+  } catch (e) { tray = null; /* tray na bane to close par app band hoga, data mehfooz hai */ }
+}
+function setupAppPrefs() {
+  loadAppPrefs();
+  applyAutoStart();
+  ipcMain.handle('app-prefs-get', () => ({ autoStart: appPrefs.autoStart, closeToTray: appPrefs.closeToTray }));
+  ipcMain.on('app-prefs-set', (_e, patch) => {
+    if (patch && typeof patch === 'object') {
+      if (typeof patch.autoStart === 'boolean') appPrefs.autoStart = patch.autoStart;
+      if (typeof patch.closeToTray === 'boolean') appPrefs.closeToTray = patch.closeToTray;
+      saveAppPrefs();
+      applyAutoStart();
+    }
+  });
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -281,7 +353,18 @@ function createWindow() {
   });
   mainWin = win;
 
-  win.on('close', () => { backupOnClose(); });
+  win.on('close', (e) => {
+    backupOnClose();
+    // Window band karne par app tray mein chalta rahe taake Live Sync
+    // na ruke (CEO bahar hota hai). Asal band tray menu "POS Band
+    // Karein" se hota hai, ya Settings mein ye option OFF kar dein.
+    // Data pehle hi har save par disk par hota hai + upar backup ban
+    // gaya, is liye tray mein jane se data ka koi nuqsan nahi.
+    if (!isQuitting && appPrefs.closeToTray && tray) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
 
   win.loadFile(path.join(__dirname, 'index.html'));
   // Auto-update check, delayed so first paint is never blocked. Only
@@ -299,9 +382,8 @@ function createWindow() {
 // Single instance: a second POS window holding old in-memory data must
 // never overwrite today's sales on save.
 if (!app.requestSingleInstanceLock()) { app.quit(); }
-app.on('second-instance', () => {
-  if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
-});
+app.on('second-instance', () => { showMainWindow(); });
+app.on('before-quit', () => { isQuitting = true; backupOnClose(); });
 
 // ---------------------------------------------------------------------------
 // Live Report sync (CEO iPhone app): report snapshot private GitHub repo
@@ -432,6 +514,8 @@ function setupLiveSync() {
 app.whenReady().then(() => {
   setupAutoUpdater();
   setupLiveSync();
+  setupAppPrefs();
+  setupTray();
   // The renderer cannot call app.getPath() itself (app lives in the
   // main process), so hand it the data folder through the environment
   // before the window is created — src/db.js reads RARA_DATA_DIR
@@ -443,9 +527,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
+  app.on('activate', () => { showMainWindow(); });
 });
 
 app.on('window-all-closed', () => {

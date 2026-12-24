@@ -76,6 +76,9 @@
       '<button class="btn btn-primary" id="live-save-token">Token Save Karein</button> ' +
       '<button class="btn" id="live-clear-token">Token Hatayein</button> ' +
       '<button class="btn" id="live-sync-now">Abhi Sync Karein</button>' +
+      '<div class="form-row" style="margin-top:10px"><label><input type="checkbox" id="app-autostart" checked> Windows khulte hi POS khud khul jaye (auto-start)</label></div>' +
+      '<div class="form-row"><label><input type="checkbox" id="app-tray" checked> Window band karne par POS tray mein chalta rahe (sync na ruke)</label></div>' +
+      '<p style="font-size:12px;opacity:.75">Dono ON hon to CEO ko laptop par kuch karna nahi padta — laptop on hote hi POS khud khulta hai, khud sync karta hai, aur window band ho jaye tab bhi neeche tray se sync chalta rehta hai. Asal band karna ho to tray icon par right-click karke "POS Band Karein" dabayein.</p>' +
       '<p style="font-size:12px;opacity:.75">Token kaise banayein: GitHub → apni photo → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token → sirf <b>rara-live-report</b> (private repo) select karein → Permissions: <b>Contents: Read and write</b> → token yahan dalein, aur wohi token iPhone app mein ek dafa dalein. Token chat mein kabhi na bhejein.</p></div>';
   }
   // Thermal printer (v1.1.2): the Owner picks the receipt printer once.
@@ -264,6 +267,22 @@
         try { if (ipc) ipc.send('live-sync-clear-token'); } catch (e) {}
         notify('Token hata diya — Live Report sync band', 'info'); refresh();
       });
+      // Auto-start + tray on/off (main process app-prefs mein save hota hai)
+      var autoBox = containerEl.querySelector('#app-autostart');
+      var trayBox = containerEl.querySelector('#app-tray');
+      if (ipc && autoBox && trayBox) {
+        ipc.invoke('app-prefs-get').then(function (p) {
+          if (p) { autoBox.checked = p.autoStart !== false; trayBox.checked = p.closeToTray !== false; }
+        }).catch(function () {});
+        autoBox.addEventListener('change', function () {
+          try { ipc.send('app-prefs-set', { autoStart: !!autoBox.checked }); } catch (e) {}
+          notify(autoBox.checked ? 'Auto-start ON hai — Windows khulte hi POS khud khulega' : 'Auto-start OFF hai — POS khud kholna hoga', 'info');
+        });
+        trayBox.addEventListener('change', function () {
+          try { ipc.send('app-prefs-set', { closeToTray: !!trayBox.checked }); } catch (e) {}
+          notify(trayBox.checked ? 'Tray ON hai — window band karne par bhi sync chalta rahega' : 'Tray OFF hai — window band karne par POS band ho jayega', 'info');
+        });
+      }
       var nowBtn = containerEl.querySelector('#live-sync-now');
       if (nowBtn) nowBtn.addEventListener('click', function () {
         if (!window.LiveSync) { notify('Sync available nahi', 'error'); return; }
