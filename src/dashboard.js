@@ -121,7 +121,21 @@
     var todaySales = sales.filter(function (s) { return DB.isSuccessfulSale(s) && saleDate(s) && sameDay(saleDate(s), now); });
     var directReturnsToday = (st.directReturns || []).filter(function (r) { return r.date && sameDay(r.date, now); })
       .reduce(function (a, r) { return a + (Number(r.amount) || 0); }, 0);
-    var todayTotal = todaySales.reduce(function (a, s) { return a + DB.netSaleTotal(s); }, 0) - directReturnsToday;
+    // Sale aur return alag: aaj ki gross sale, aaj ke bill return,
+    // purani sale return (direct + purane bill), phir Net Cash.
+    var grossToday = sales.filter(function (s) { return !DB.isCancelledSale(s) && saleDate(s) && sameDay(saleDate(s), now); })
+      .reduce(function (a, s) { return a + saleTotal(s); }, 0);
+    var billReturnsToday = 0, puraniBillReturnsToday = 0;
+    sales.forEach(function (s) {
+      var saleIsToday = saleDate(s) && sameDay(saleDate(s), now);
+      DB.returnsOf(s).forEach(function (r) {
+        if (!r.date || !sameDay(r.date, now)) return;
+        if (saleIsToday) billReturnsToday += Number(r.refund) || 0;
+        else puraniBillReturnsToday += Number(r.refund) || 0;
+      });
+    });
+    var puraniReturnsToday = directReturnsToday + puraniBillReturnsToday;
+    var todayTotal = grossToday - billReturnsToday - puraniReturnsToday; // Net Cash
     var todayOrders = todaySales.length;
     // Returns today: every refund recorded today. A sale that was
     // returned and then cancelled still counts here — the customer
@@ -157,19 +171,38 @@
     var lowStock = products.filter(function (p) { return totalStock(p) <= lowThreshold(p); });
 
     // Today's profit (Owner only): net qty sold (after returns) x (price - cost snapshot)
-    var todayProfit = 0, todayCostZero = false;
-    todaySales.forEach(function (s) {
+    // Profit = Net Cash - Net Cost. Cost: aaj ki sales ki cost
+    // (aaj record hue bill returns ki qty kat kar) minus purani sale
+    // return se wapas aaye stock ki cost. Pehle direct return profit
+    // mein kata hi nahi tha.
+    var todayCostZero = false, todayCost = 0;
+    sales.filter(function (s) { return !DB.isCancelledSale(s) && saleDate(s) && sameDay(saleDate(s), now); })
+    .forEach(function (s) {
       saleItems(s).forEach(function (it) {
         var prod = it.productId != null ? prodById(it.productId) : null;
-        // Owner cost basis (v1.1.6): the product's current purchasePrice
-        // — not the cost snapshot on the sale line (cashier-recorded
-        // sales carry a 0 snapshot, which overstated profit).
         var c = DB.ownerUnitCost(it, prod);
-        var netQty = itemQty(it) - DB.returnedQty(s, it.productId);
+        var retTodayQty = DB.returnsOf(s).filter(function (r) { return r.date && sameDay(r.date, now); })
+          .reduce(function (a, r) { return a + (r.items || []).filter(function (x) { return String(x.productId) === String(it.productId); })
+            .reduce(function (x, y) { return x + (Number(y.qty) || 0); }, 0); }, 0);
+        var netQty = itemQty(it) - retTodayQty;
         if (!c && netQty > 0) todayCostZero = true;
-        todayProfit += (itemPrice(it) - c) * netQty;
+        todayCost += c * netQty;
       });
     });
+    (st.directReturns || []).filter(function (r) { return r.date && sameDay(r.date, now); })
+      .forEach(function (r) {
+        var prod = r.productId != null ? prodById(r.productId) : null;
+        todayCost -= (Number(r.qty) || 0) * (prod ? (Number(prod.purchasePrice) || 0) : 0);
+      });
+    sales.filter(function (s) { return !(saleDate(s) && sameDay(saleDate(s), now)); })
+    .forEach(function (s) {
+      DB.returnsOf(s).filter(function (r) { return r.date && sameDay(r.date, now); })
+        .forEach(function (r) { (r.items || []).forEach(function (it) {
+          var prod = it.productId != null ? prodById(it.productId) : null;
+          todayCost -= (Number(it.qty) || 0) * (prod ? (Number(prod.purchasePrice) || 0) : 0);
+        }); });
+    });
+    var todayProfit = todayTotal - todayCost;
 
     // Available cash: expected cash in currently open sessions
     function expectedCash(sess) {
@@ -257,7 +290,10 @@
     // Today's Overview (v1.1.6): aaj ki sales aur profit — hamesha aaj
     // par based, chahe neeche date filter kuch bhi ho.
     var todayCards = '';
-    todayCards += card("Today's Sales", esc(money(todayTotal)), todayOrders + ' successful order(s) today');
+    todayCards += card('Aaj ki Sale', esc(money(grossToday)), todayOrders + ' bill — return katne se pehle');
+    todayCards += card('Aaj ke Bill Return', '-' + esc(money(billReturnsToday)), 'aaj ke bills se wapas');
+    todayCards += card('Purani Sale Return', '-' + esc(money(puraniReturnsToday)), 'purani sale aaj wapas hui');
+    todayCards += card('Net Cash', esc(money(todayTotal)), 'sale − saare returns');
     todayCards += card("Today's Orders", String(todayOrders), 'successful sales — aaj');
     if (owner) {
       todayCards += card("Today's Profit", esc(money(todayProfit)), todayCostZero ? 'Note: kuch products ki cost 0 hai — profit zyada dikh sakta hai' : 'sales profit today (cost = Purchase Price)');

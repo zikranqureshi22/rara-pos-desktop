@@ -28,7 +28,7 @@
 
     containerEl.innerHTML =
       '<h2>Return</h2>' +
-      '<p class="muted">Purani sale ka perfume aaj return karein — bill dhoondhna zaroori nahi. Stock wapas badh jayega aur raqam aaj ki sale se minus ho jayegi.</p>' +
+      '<p class="muted">Purani sale ka perfume aaj return karein — bill dhoondhna zaroori nahi. Stock wapas badh jayega aur raqam dashboard par Purani Sale Return mein alag dikhegi aur Net Cash se minus hogi.</p>' +
       '<div class="card" style="border-radius:22px"><h3>Naya Return</h3>' +
       '<div class="form-row">' +
       '<label>Product <select id="ret-product">' + products.map(function (p) {
@@ -88,7 +88,7 @@
         method: 'Cash', user: user.name || ''
       });
       try { DB.save(); } catch (e) { App.notify('Save nahi hua: ' + e.message, 'error'); return; }
-      App.notify('Return save ho gaya — ' + product.name + ' x' + qty + ', ' + money(amount) + ' aaj ki sale se minus', 'success');
+      App.notify('Return save ho gaya — ' + product.name + ' x' + qty + ', ' + money(amount) + ' Purani Sale Return mein minus', 'success');
       render(containerEl);
     });
   };

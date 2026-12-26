@@ -104,8 +104,50 @@
       bill.profit = netTotal - cost;
     });
 
-    r.totalCost = pw.totals ? (Number(pw.totals.cost) || 0) : 0;
-    r.totalProfit = Number(pw.netProfit) || 0;
+    // Purani sale ke returns jo is din record hue (direct return +
+    // purane bill ka return): refund profit se minus, wapas aaye
+    // stock ki cost credit. Pehle ye kata hi nahi tha, profit zyada
+    // dikhta tha. Aaj ke bill ka return pw mein pehle se kata hai.
+    var puraniRefund = 0, puraniCostCredit = 0, puraniByProduct = {};
+    function addPurani(pid, qty, refund) {
+      puraniRefund += refund;
+      var prod = pid != null ? prodById[String(pid)] : null;
+      var credit = qty * (prod ? (Number(prod.purchasePrice) || 0) : 0);
+      puraniCostCredit += credit;
+      var k = pid != null ? String(pid) : '';
+      if (!puraniByProduct[k]) puraniByProduct[k] = { refund: 0, credit: 0 };
+      puraniByProduct[k].refund += refund; puraniByProduct[k].credit += credit;
+    }
+    (st.directReturns || []).forEach(function (ret) {
+      if (!branchOk(ret) || isoDay(ret.date) !== date) return;
+      addPurani(ret.productId, Number(ret.qty) || 0, Number(ret.amount) || 0);
+    });
+    (st.sales || []).forEach(function (sale) {
+      if (!branchOk(sale) || isoDay(sale.date || sale.createdAt) === date) return;
+      (sale.returns || []).forEach(function (ret) {
+        if (isoDay(ret.date || sale.date || sale.createdAt) !== date) return;
+        var items = ret.items || [];
+        var itemValue = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
+        var refund = Number(ret.refund) || 0;
+        if (!items.length) { addPurani(null, 0, refund); return; }
+        items.forEach(function (it) {
+          var share = itemValue > 0 ? refund * ((Number(it.amount) || 0) / itemValue) : refund / items.length;
+          addPurani(it.productId, Number(it.qty) || 0, share);
+        });
+      });
+    });
+    // Product rows par bhi wahi adjustment (jo product aaj bika bhi
+    // tha, us ka row pw se aaya tha aur purana return us mein nahi tha)
+    (r.productRows || []).forEach(function (row) {
+      var adj = row.id != null ? puraniByProduct[String(row.id)] : null;
+      if (!adj || !pwByKey[String(row.id)]) return;
+      row.cost = (Number(row.cost) || 0) - adj.credit;
+      row.profit = (Number(row.profit) || 0) - adj.refund + adj.credit;
+    });
+    r.totalCost = (pw.totals ? (Number(pw.totals.cost) || 0) : 0) - puraniCostCredit;
+    // Profit = Net Cash - Net Cost, taake dashboard ki teeno lines
+    // (sale, return, net) profit se milti hon.
+    r.totalProfit = (Number(r.grandTotal) || 0) - r.totalCost;
     r.costZero = !!pw.costZero;
     return r;
   }
@@ -148,6 +190,8 @@
           billDiscount: r.billDiscount, discountRows: r.discountRows || [],
           deliveryCharges: r.deliveryCharges, deliveryRows: r.deliveryRows,
           returnRows: r.returnRows, refundTotal: r.refundTotal, grandTotal: r.grandTotal,
+          grossSale: r.grossSale, billReturnTotal: r.billReturnTotal,
+          puraniReturnTotal: r.puraniReturnTotal, directReturnTotal: r.directReturnTotal,
           expenseRows: r.expenseRows, expensesTotal: r.expensesTotal,
           expenseByCategory: r.expenseByCategory, netAfterExpenses: r.netAfterExpenses,
           // Stock sirf aaj ki reports mein (page hamesha sab se nayi
@@ -166,7 +210,7 @@
     // Ye CEO ka apna setup hai: data sirf private repo mein jata hai
     // (main.js private confirm karta hai) aur CEO token se khulta hai.
     // PIN kabhi nahi jata.
-    return { app: 'RARA POS Live Report', version: 5, updatedAt: new Date().toISOString(),
+    return { app: 'RARA POS Live Report', version: 6, updatedAt: new Date().toISOString(),
       fromDate: earliest && earliest <= today ? earliest : today, toDate: today,
       branches: branches, reports: reports };
   }

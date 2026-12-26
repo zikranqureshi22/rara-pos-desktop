@@ -65,7 +65,7 @@
     });
 
     // Returns recorded ON that day (the sale itself may be older).
-    var returnRows = [], refundTotal = 0;
+    var returnRows = [], refundTotal = 0, billReturnTotal = 0, puraniReturnTotal = 0, directReturnTotal = 0;
     (st.sales || []).forEach(function (s) {
       if (!branchOk(s)) return;
       (s.returns || []).forEach(function (ret) {
@@ -74,12 +74,16 @@
         var itemValue = items.reduce(function (a, it) { return a + (Number(it.amount) || 0); }, 0);
         var refund = Number(ret.refund) || 0;
         refundTotal += refund;
+        // Aaj ke bill ka return alag, purani sale ka return alag —
+        // CEO ko aaj ki asal sale kam na lage.
+        var isPurani = isoDay(s.date || s.createdAt) !== dateISO;
+        if (isPurani) puraniReturnTotal += refund; else billReturnTotal += refund;
         items.forEach(function (it) {
           var share = itemValue > 0 ? refund * ((Number(it.amount) || 0) / itemValue) : refund / (items.length || 1);
           var r = row(it.productId, it.productName || it.name);
           r.returnedQty += Number(it.qty) || 0;
           r.refund += share;
-          returnRows.push({ name: it.productName || it.name || 'Product', qty: Number(it.qty) || 0, refund: share, billNo: s.billNo || ('#' + s.id) });
+          returnRows.push({ name: it.productName || it.name || 'Product', qty: Number(it.qty) || 0, refund: share, billNo: s.billNo || ('#' + s.id), type: isPurani ? 'purani' : 'bill', productId: it.productId });
         });
       });
     });
@@ -89,10 +93,12 @@
       if (!branchOk(ret) || isoDay(ret.date) !== dateISO) return;
       var refund = Number(ret.amount) || 0;
       refundTotal += refund;
+      directReturnTotal += refund;
+      puraniReturnTotal += refund; // direct return hamesha purani sale ka hai
       var r = row(ret.productId, ret.productName);
       r.returnedQty += Number(ret.qty) || 0;
       r.refund += refund;
-      returnRows.push({ name: ret.productName || 'Product', qty: Number(ret.qty) || 0, refund: refund, billNo: 'Direct Return' + (ret.customerName ? ' — ' + ret.customerName : '') });
+      returnRows.push({ name: ret.productName || 'Product', qty: Number(ret.qty) || 0, refund: refund, billNo: 'Direct Return' + (ret.customerName ? ' — ' + ret.customerName : ''), type: 'direct', productId: ret.productId });
     });
 
     // Bill-wise sales (iPhone Bills section / thermal bill view).
@@ -129,7 +135,8 @@
       .sort(function (a, b) { return b.amount - a.amount || String(a.name).localeCompare(String(b.name)); });
     var productTotal = productRows.reduce(function (a, r) { return a + r.amount; }, 0);
     var totalQty = productRows.reduce(function (a, r) { return a + r.qty; }, 0);
-    var grandTotal = productTotal - billDiscount + deliveryCharges - refundTotal;
+    var grossSale = productTotal - billDiscount + deliveryCharges; // aaj ke bills ka kul, return katne se pehle
+    var grandTotal = grossSale - refundTotal; // Net Cash
 
     // Expenses us din ke (paisa kahan gaya): title/category/method/branch.
     // Category-wise grouping bhi, taake do jagah/category alag nazar aayein.
@@ -181,6 +188,8 @@
       bills: bills, productRows: productRows, productTotal: productTotal, totalQty: totalQty,
       billDiscount: billDiscount, discountRows: discountRows, deliveryCharges: deliveryCharges, deliveryRows: deliveryRows,
       returnRows: returnRows, refundTotal: refundTotal, grandTotal: grandTotal,
+      grossSale: grossSale, billReturnTotal: billReturnTotal,
+      puraniReturnTotal: puraniReturnTotal, directReturnTotal: directReturnTotal,
       expenseRows: expenseRows, expensesTotal: expensesTotal,
       expenseByCategory: expenseByCategory, netAfterExpenses: netAfterExpenses,
       stockRows: stockRows, salesRows: salesRows
@@ -227,8 +236,10 @@
       '<div class="grand">' +
       (ownerView && r.billDiscount ? 'Bill Discount: -' + esc(money(r.billDiscount)) + '<br>' : '') +
       (ownerView && r.deliveryCharges ? 'Delivery Charges: +' + esc(money(r.deliveryCharges)) + '<br>' : '') +
-      (r.refundTotal ? 'Returns Refund: -' + esc(money(r.refundTotal)) + '<br>' : '') +
-      '<b>Grand Total: ' + esc(money(r.grandTotal)) + '</b>' +
+      '<b>Aaj ki Sale: ' + esc(money(r.grossSale != null ? r.grossSale : r.grandTotal + r.refundTotal)) + '</b><br>' +
+      (r.billReturnTotal ? 'Aaj ke bill return: -' + esc(money(r.billReturnTotal)) + '<br>' : '') +
+      (r.puraniReturnTotal ? 'Purani sale return: -' + esc(money(r.puraniReturnTotal)) + '<br>' : '') +
+      '<b>Net Cash: ' + esc(money(r.grandTotal)) + '</b>' +
       (ownerView ? '<br>Expenses: -' + esc(money(r.expensesTotal || 0)) + '<br><b>Net (Expenses ke baad): ' + esc(money(r.netAfterExpenses != null ? r.netAfterExpenses : r.grandTotal)) + '</b>' : '') + '</div>' +
       '<h2>Stock Summary</h2><table><thead><tr><th>#</th><th>Product</th><th class="n">Din Start Qty</th><th class="n">Sold</th><th class="n">Returned</th><th class="n">Stock In/Out</th><th class="n">Baqi Qty</th></tr></thead><tbody>' + stockRows + '</tbody></table>' +
       '<p class="muted">Din Start Qty aur Baqi Qty stock movement record se nikali gayi hain (Start − Sold + Returned + Stock In/Out = Baqi).</p>' +
@@ -242,9 +253,11 @@
     if (ownerView) lines.push('Delivery Charges Total: ' + money(r.deliveryCharges));
     (ownerView ? (r.deliveryRows || []) : []).forEach(function (x) { lines.push('  ' + x.billNo + (x.customer ? ' (' + x.customer + ')' : '') + ' — ' + money(x.amount)); });
     if (ownerView && r.billDiscount) lines.push('Discount Total: -' + money(r.billDiscount));
-    if (r.refundTotal) lines.push('Returns refund: -' + money(r.refundTotal));
+    lines.push('Aaj ki Sale: ' + money(r.grossSale != null ? r.grossSale : r.grandTotal + r.refundTotal));
+    if (r.billReturnTotal) lines.push('Aaj ke bill return: -' + money(r.billReturnTotal));
+    if (r.puraniReturnTotal) lines.push('Purani sale return: -' + money(r.puraniReturnTotal));
     (r.returnRows || []).forEach(function (x) { lines.push('  Return: ' + x.name + ' x' + x.qty + ' — -' + money(x.refund) + ' (' + x.billNo + ')'); });
-    lines.push('Grand Total: ' + money(r.grandTotal));
+    lines.push('Net Cash: ' + money(r.grandTotal));
     if (ownerView) {
       lines.push('Expenses Total: -' + money(r.expensesTotal || 0));
       (r.expenseRows || []).forEach(function (x) { lines.push('  ' + x.title + ' (' + x.category + (x.method ? ', ' + x.method : '') + ') — -' + money(x.amount)); });
@@ -286,8 +299,10 @@
       '<div class="r-line"></div><table>' +
       (ownerView && r.billDiscount ? line('Discount', '-' + esc(money(r.billDiscount))) : '') +
       (ownerView && r.deliveryCharges ? line('Delivery Charges', '+' + esc(money(r.deliveryCharges))) : '') +
-      (r.refundTotal ? line('Returns Refund', '-' + esc(money(r.refundTotal))) : '') +
-      line('GRAND TOTAL', esc(money(r.grandTotal)), true) +
+      line('AAJ KI SALE', esc(money(r.grossSale != null ? r.grossSale : r.grandTotal + r.refundTotal)), true) +
+      (r.billReturnTotal ? line('Aaj ke bill return', '-' + esc(money(r.billReturnTotal))) : '') +
+      (r.puraniReturnTotal ? line('Purani sale return', '-' + esc(money(r.puraniReturnTotal))) : '') +
+      line('NET CASH', esc(money(r.grandTotal)), true) +
       (ownerView ? line('Expenses', '-' + esc(money(r.expensesTotal || 0))) +
         line('NET (Expenses ke baad)', esc(money(r.netAfterExpenses != null ? r.netAfterExpenses : r.grandTotal)), true) : '') +
       '</table><div class="r-line"></div>' +
